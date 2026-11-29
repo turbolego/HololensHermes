@@ -44,8 +44,12 @@ function Get-MsBuildPath {
 function Get-WinAppDeployCmdPath {
     $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
     $candidate = Get-ChildItem $sdkRoot -Recurse -Filter WinAppDeployCmd.exe -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\\\x64\\\\' } |
-        Sort-Object FullName |
+        Where-Object { $_.Directory.Name -eq 'x64' } |
+        Sort-Object {
+            $version = $null
+            if ([version]::TryParse($_.Directory.Parent.Name, [ref]$version)) { $version }
+            else { [version]'0.0' }
+        } |
         Select-Object -Last 1 -ExpandProperty FullName
     if ($candidate) {
         return $candidate
@@ -86,8 +90,6 @@ function Uninstall-ExistingPackage {
 
 $msbuild = Get-MsBuildPath
 $wadc = Get-WinAppDeployCmdPath
-$packageFolder = Get-LatestAppPackageFolder
-
 Write-Host "Building $ProjectPath ($Configuration|$Platform)..."
 & $msbuild $ProjectPath `
     /t:Rebuild `
@@ -102,6 +104,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "MSBuild failed with exit code $LASTEXITCODE"
 }
 
+$packageFolder = Get-LatestAppPackageFolder
 $appx = Get-ChildItem $packageFolder -Filter *.appx |
     Where-Object { $_.Name -notlike '*Bundle*' } |
     Select-Object -First 1

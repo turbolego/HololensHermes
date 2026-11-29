@@ -45,6 +45,9 @@ namespace HololensHermes
         private FloorPlanRenderer floorPlanRenderer;
         private AnchorRenderer anchorRenderer;
         private SpatialMappingRenderer spatialMappingRenderer;
+        private ConversationPanelRenderer conversationPanelRenderer;
+        private ConversationController conversationController;
+        private GuidanceFeedbackService conversationSpeechService;
 
         private SpatialInputHandler spatialInputHandler;
         private CompassService compassService;
@@ -143,6 +146,13 @@ namespace HololensHermes
             floorPlanRenderer = new FloorPlanRenderer(deviceResources);
             anchorRenderer = new AnchorRenderer(deviceResources);
             spatialMappingRenderer = new SpatialMappingRenderer(deviceResources);
+            conversationPanelRenderer = new ConversationPanelRenderer(deviceResources);
+            conversationSpeechService = new GuidanceFeedbackService();
+            conversationController = new ConversationController(ShowConversationText, new MediaCaptureService(),
+                (address, token) => new TelegramService(address, token), conversationSpeechService.SpeakAsync,
+                (bytes, cancellationToken) => conversationPanelRenderer.SetImageAsync(bytes, cancellationToken),
+                conversationSpeechService.StopSpeech);
+            InitializeConversationPanel();
 
             spatialInputHandler = new SpatialInputHandler();
 
@@ -200,6 +210,16 @@ namespace HololensHermes
         public void Dispose()
         {
 #if DRAW_SAMPLE_CONTENT
+            if (conversationController != null)
+            {
+                conversationController.Dispose();
+                conversationController = null;
+            }
+            if (conversationSpeechService != null)
+            {
+                conversationSpeechService.Dispose();
+                conversationSpeechService = null;
+            }
             if (floorPlanRenderer != null)
             {
                 floorPlanRenderer.Dispose();
@@ -214,6 +234,11 @@ namespace HololensHermes
             {
                 spatialMappingRenderer.Dispose();
                 spatialMappingRenderer = null;
+            }
+            if (conversationPanelRenderer != null)
+            {
+                conversationPanelRenderer.Dispose();
+                conversationPanelRenderer = null;
             }
 #endif
             if (compassService != null)
@@ -251,6 +276,7 @@ namespace HololensHermes
             deviceResources.EnsureCameraResources(holographicFrame, prediction);
 
 #if DRAW_SAMPLE_CONTENT
+                conversationController.Update();
                 if (stationaryReferenceFrame != null)
                 {
                     // Check for new input state since the last frame.
@@ -264,13 +290,26 @@ namespace HololensHermes
                         gamepads[i].buttonAWasPressedLastFrame = buttonDownThisUpdate;
                     }
 
-                    SpatialInteractionSourceState pointerState = spatialInputHandler.CheckForInput();
-                    pointerPressed = false;
-
                     // Always obtain the current head pose every frame so the content
                     // tracks the user as they move through the room.
                     SpatialPointerPose headPose = SpatialPointerPose.TryGetAtTimestamp(
                         stationaryReferenceFrame.CoordinateSystem, prediction.Timestamp);
+                    conversationPanelRenderer.PlaceOnce(headPose);
+                    conversationPanelRenderer.SetGestureActions(conversationController.AvailableGestureActions);
+                    conversationPanelRenderer.SetGaze(headPose);
+                    SpatialInteractionSourceState pointerState = spatialInputHandler.CheckForInput();
+                    if (pointerState != null || pointerPressed)
+                    {
+                        var inputPose = pointerState == null ? headPose :
+                            pointerState.TryGetPointerPose(stationaryReferenceFrame.CoordinateSystem);
+                        var action = conversationPanelRenderer.HitTest(inputPose);
+                        if (action == ConversationGestureAction.None ||
+                            (action == ConversationGestureAction.NextPage && conversationPanelRenderer.CanAdvancePage))
+                            conversationPanelRenderer.NextPage();
+                        else if (action != ConversationGestureAction.NextPage)
+                            conversationController.ActivateGesture(action);
+                    }
+                    pointerPressed = false;
 
                     // Read the latest compass heading (updated on background thread by CompassService)
                     float compassHeading = compassService?.CurrentHeadingDegrees ?? 0f;
@@ -437,6 +476,7 @@ namespace HololensHermes
                             floorPlanRenderer.Render(holographicFrame);
                             anchorRenderer.Render(holographicFrame);
                             spatialMappingRenderer.Render(holographicFrame);
+                            conversationPanelRenderer.Render(cameraPose.HolographicCamera.IsStereo);
 
                             if (canCommitDirect3D11DepthBuffer)
                             {
@@ -504,6 +544,54 @@ namespace HololensHermes
             this.pointerPressed = true;
         }
 
+        public void ChangeConversationPage(int offset)
+        {
+            conversationPanelRenderer?.ChangePage(offset);
+        }
+
+        public void HandleConversationKey(Windows.System.VirtualKey key)
+        {
+            switch (key)
+            {
+                case Windows.System.VirtualKey.Escape: conversationController?.KeyDown(ConversationKey.Escape); break;
+                case Windows.System.VirtualKey.F1: conversationController?.KeyDown(ConversationKey.Configure); break;
+                case Windows.System.VirtualKey.Back: conversationController?.KeyDown(ConversationKey.Backspace); break;
+                case Windows.System.VirtualKey.Enter: conversationController?.KeyDown(ConversationKey.Enter); break;
+                case Windows.System.VirtualKey.F3: conversationController?.KeyDown(ConversationKey.Photo); break;
+                case Windows.System.VirtualKey.F4: conversationController?.KeyDown(ConversationKey.Voice); break;
+                case Windows.System.VirtualKey.F2: conversationController?.KeyDown(ConversationKey.ToggleImage); break;
+                case Windows.System.VirtualKey.F5: conversationController?.KeyDown(ConversationKey.Pair); break;
+                case Windows.System.VirtualKey.F6: conversationController?.KeyDown(ConversationKey.CheckPairing); break;
+            }
+        }
+
+        public void HandleConversationCharacter(uint character)
+        {
+            conversationController?.CharacterReceived(character);
+        }
+
+        public void CancelConversation()
+        {
+            conversationController?.Cancel();
+        }
+
+        public void ShowConversationText(string text)
+        {
+            conversationPanelRenderer?.SetText(text);
+        }
+
+        private async void InitializeConversationPanel()
+        {
+            try
+            {
+                await conversationPanelRenderer.InitializeAsync();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Conversation panel initialization failed: " + ex.Message);
+            }
+        }
+
         /// <summary>
         /// Notifies renderers that device resources need to be released.
         /// </summary>
@@ -513,6 +601,7 @@ namespace HololensHermes
             floorPlanRenderer?.ReleaseDeviceDependentResources();
             anchorRenderer?.ReleaseDeviceDependentResources();
             spatialMappingRenderer?.ReleaseDeviceDependentResources();
+            conversationPanelRenderer?.ReleaseDeviceResources();
 #endif
         }
 
@@ -525,6 +614,7 @@ namespace HololensHermes
             floorPlanRenderer?.CreateDeviceDependentResourcesAsync();
             anchorRenderer?.CreateDeviceDependentResourcesAsync();
             spatialMappingRenderer?.CreateDeviceDependentResourcesAsync();
+            if (conversationPanelRenderer != null) InitializeConversationPanel();
 #endif
         }
 
@@ -768,6 +858,7 @@ namespace HololensHermes
                 }
 
                 this.stationaryReferenceFrame = null;
+                conversationPanelRenderer?.ResetPlacement();
 
                 if (spatialLocator != null)
                 {

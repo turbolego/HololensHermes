@@ -21,5 +21,12 @@
   <ItemGroup>
     <Compile Include="../../Navigation/AccessibleGuidance.cs" Link="Navigation/AccessibleGuidance.cs" />
     <Compile Include="../../Navigation/IndoorNavigation.cs" Link="Navigation/IndoorNavigation.cs" />
+    <Compile Include="../../Services/TelegramService.cs" Link="Services/TelegramService.cs" />
+    <Compile Include="../../Services/ConversationSession.cs" Link="Services/ConversationSession.cs" />
+    <Compile Include="../../Services/ConversationController.cs" Link="Services/ConversationController.cs" />
+    <Compile Include="../../Services/ConversationGestureLayout.cs" Link="Services/ConversationGestureLayout.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Relay/HololensHermes.Relay.csproj" />
   </ItemGroup>
 </Project>

@@ -4,34 +4,41 @@
 <body>
 <article>
 <h1>Privacy Policy for HololensHermes</h1>
-<p><strong>Last updated:</strong> October 26, 2026</p>
+<p><strong>Last updated:</strong> November 28, 2026</p>
 
 <h2>Current prototype behavior</h2>
-<p>HololensHermes is an incomplete HoloLens 1 prototype. Its Telegram and Hermes
-service wrappers are not connected to the running interaction flow. The app
-does not currently capture or upload photos or voice recordings.</p>
+<p>HololensHermes is an incomplete HoloLens 1 prototype. An experimental
+conversation flow can send text, photos and voice clips to an HTTPS relay
+chosen by the user. The included relay is not preconfigured and requires a
+separately configured compatible agent; this flow has not been verified on
+HoloLens hardware.</p>
 <ul>
 <li>The app requests a coarse location estimate through Windows location services and keeps the latest estimate in memory. The running app does not currently send this estimate to Hermes.</li>
 <li>Spatial mapping and head tracking use HoloLens sensors. The app does not upload spatial meshes.</li>
-<li>The package declares webcam and microphone capabilities, but the app has no photo-capture or voice-recording/upload flow. Speech feedback is synthesized locally on the device.</li>
-<li>The package declares internet access. The Telegram and Hermes service wrappers can send HTTPS requests when called; they are not currently invoked by the running interaction flow.</li>
+<li>On an explicit photo or voice action, the app requests Windows camera or microphone access, captures the media in memory, and sends it to the configured relay. Voice clips are up to 30 seconds; photos are limited to 5 MiB and voice clips to 2 MiB. Cancelled or failed transmissions may already have reached the relay.</li>
+<li>Text replies are displayed and synthesized locally. The relay receives the device token, submitted text or media, and turn metadata. Its operator controls subsequent handling and retention.</li>
 </ul>
 
 <h2>Credentials and network services</h2>
-<p>The Telegram prototype can store a Telegram username, password, and bot
-token in the Windows Credential Vault. If its send method is invoked, the bot
-token is sent as part of the HTTPS request to Telegram and the message is sent
-to a chat ID already present in the vault. The current app has no connected
-credential or chat setup flow. The Hermes prototype can send goal text and
+<p>The provisional relay client accepts a user-entered device bearer token and
+holds it in memory for the app session. It does not store a Telegram password or bot token.
+Credentials saved by older prototype versions are not automatically deleted
+from Windows Credential Vault. The experimental pairing flow displays a
+relay-issued one-time Telegram link and checks pairing status; the link is held
+only in memory. The relay is responsible for Telegram chat identification.
+The Hermes prototype can send goal text and
 optional coarse location fields to a configured Hermes endpoint when its
 methods are invoked.</p>
 
 <h2>Future features</h2>
-<p>Photo upload, voice recording/upload, inbound agent replies, and a connected
-conversation flow are not implemented. Before enabling them, this policy must
-be updated to identify the receiving services, data sent, retention, and user
-consent choices. Do not send sensitive information or production credentials
-through this prototype.</p>
+<p>The included relay stores pairing state and the Telegram chat ID in memory
+only. If configured with a trusted agent, it forwards the chat ID, turn metadata,
+and submitted text or media to that agent and retrieves authorized reply images.
+The agent operator controls subsequent handling and retention. The relay does not
+implement Telegram conversation forwarding or speech-to-text. Before a production
+deployment, identify the relay and agent operators,
+retention, and user consent choices. Do not send sensitive information or
+production credentials through this prototype.</p>
 
 <h2>Contact</h2>
 <p>If you have questions, open an issue at:<br>

@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.ApplicationModel;
 using Windows.ApplicationModel.Activation;
@@ -69,8 +70,12 @@ namespace HololensHermes
         /// </summary>
         public void SetWindow(CoreWindow window)
         {
+            if (SynchronizationContext.Current == null)
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(window.Dispatcher));
+
             // Register for keypress notifications.
             window.KeyDown += this.OnKeyPressed;
+            window.CharacterReceived += this.OnCharacterReceived;
 
             // Register for pointer pressed notifications.
             window.PointerPressed += this.OnPointerPressed;
@@ -216,11 +221,13 @@ namespace HololensHermes
         private void OnVisibilityChanged(CoreWindow sender, VisibilityChangedEventArgs args)
         {
             windowVisible = args.Visible;
+            if (!windowVisible) main?.CancelConversation();
         }
 
         private void OnWindowClosed(CoreWindow sender, CoreWindowEventArgs arg)
         {
             windowClosed = true;
+            main?.CancelConversation();
         }
 
         #endregion
@@ -229,11 +236,17 @@ namespace HololensHermes
 
         private void OnKeyPressed(CoreWindow sender, KeyEventArgs args)
         {
-            //
-            // TODO: Bluetooth keyboards are supported by HoloLens. You can use this method for
-            //       keyboard input if you want to support it as an optional input method for
-            //       your holographic app.
-            //
+            if (args.VirtualKey == Windows.System.VirtualKey.Left)
+                main?.ChangeConversationPage(-1);
+            else if (args.VirtualKey == Windows.System.VirtualKey.Right)
+                main?.ChangeConversationPage(1);
+            else
+                main?.HandleConversationKey(args.VirtualKey);
+        }
+
+        private void OnCharacterReceived(CoreWindow sender, CharacterReceivedEventArgs args)
+        {
+            main?.HandleConversationCharacter(args.KeyCode);
         }
 
         private void OnPointerPressed(CoreWindow sender, PointerEventArgs args)

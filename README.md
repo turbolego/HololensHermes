@@ -10,9 +10,11 @@ agent interface.
 
 The repository contains a Direct3D holographic rendering scaffold and
 platform-neutral venue-selection, calibration, and accessible-guidance logic.
-The Telegram/Hermes, camera, voice-input, and response-presentation flows are
-not yet wired into the running app. See [AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md)
-for the implementation plan and acceptance criteria.
+An experimental conversation flow targets a provisional relay
+contract. The included relay can forward turns to a separately configured,
+compatible Hermes agent; no such agent is included, and the flow has not been
+verified on HoloLens hardware. See [AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md)
+for the remaining work and acceptance criteria.
 
 ---
 
@@ -23,6 +25,7 @@ for the implementation plan and acceptance criteria.
 - [Project Structure](#project-structure)
 - [Prerequisites](#prerequisites)
 - [Build](#build)
+- [Pairing Relay Prototype](#pairing-relay-prototype)
 - [Deploy to HoloLens](#deploy-to-holoLens)
 - [CI / CD](#ci--cd)
 - [Privacy Policy](#privacy-policy)
@@ -38,14 +41,40 @@ The repository includes:
   components.
 - Platform-neutral venue resolution, multi-point calibration, route validation,
   and accessible guidance logic.
-- A speech-synthesis helper and prototype Hermes/Telegram service wrappers.
-- Cross-platform tests for the navigation logic, including a deterministic
-  end-to-end venue-to-guidance journey.
+- A provisional relay client and experimental text, photo, voice, response
+  panel, and speech flow, pending a compatible relay and hardware verification.
+- Cross-platform navigation and conversation tests using fake adapters.
 
-The running app does not yet load a floor plan or route, send messages to
-Hermes, capture/upload photos or voice, receive agent replies, or display
-conversation text. Those are planned in
-[AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md).
+The app does not yet load a floor plan or route. The single-device relay
+prototype requires a compatible external agent for conversation and image
+retrieval; without one, those endpoints return 503.
+
+### Experimental conversation controls
+
+With a Bluetooth keyboard, press **F1** and enter an HTTPS relay base address
+and device bearer token. The token is masked and retained in memory only for
+the current app session; do not enter a Telegram password or bot token.
+**Enter** starts a text message and sends it on the next Enter. **F3** captures
+and sends a photo; **F4** records and sends a 30-second voice clip. **F2**
+switches between an image reply and its text. **Escape** cancels a pending
+turn and stops reply speech, but the relay may already have received the turn. Left/right
+arrows page the panel. The app transmits only
+after a send action, subject to Windows camera/microphone permissions. These
+controls, holographic rendering, capture, and speech need hardware testing.
+
+After configuration, look at a labeled button along the panel's bottom edge and
+air tap to select **Photo**, **Voice**, **Pair**, **Check**, **Cancel**,
+**Image/Text**, or **Next**. The currently targeted enabled button is highlighted;
+disabled actions are dimmed. A tap outside the
+buttons advances a multi-page text reply. Photo and voice buttons immediately
+begin capture and send after capture completes. A Bluetooth keyboard is still
+required for relay configuration and text entry. Gaze alignment and controls
+have not been verified on HoloLens hardware.
+
+With the pairing relay, **F5** requests a one-time Telegram pairing link.
+Open that link in Telegram and start the bot, then press **F6** to check the
+status. Keep the link private: anyone with it may be able to claim the pairing.
+The pairing link is kept only in memory.
 
 ---
 
@@ -58,7 +87,7 @@ conversation text. Those are planned in
 | **Spatial mapping** | Spatial-mapping service and renderer components exist; an in-app mesh toggle is not connected. |
 | **Targets** | Route validation, guidance logic, and an anchor renderer exist; Hermes goal resolution and route loading are not connected. |
 | **Compass** | `CompassService` reads heading for renderer transforms; the running app has no loaded floor plan to rotate. |
-| **Telegram** | `TelegramService` is an incomplete direct Bot API prototype; it is not connected to the running interaction flow. The production design should use an authenticated relay and keep the bot token off-device. |
+| **Telegram** | `TelegramService` uses a provisional authenticated relay protocol. The single-device relay pairs a Telegram chat and forwards turns to a separately configured agent; it does not route Telegram conversation updates. |
 | **Hermes** | `HermesApiService` contains prototype goal/floor-plan/feedback calls, but is not connected to the running interaction flow and has no agreed conversational-agent contract yet. |
 
 No external render engine — all rendering is custom Direct3D 11 with SharpDX (forked from the HololensSatelliteViewer holographic pipeline).
@@ -81,12 +110,16 @@ HololensHermes/
 │   ├── SpatialMappingRenderer.cs  # Optional mesh visualization
 │   ├── AnchorRenderer.cs       # Pulsing target marker + arrow at a POI anchor
 │   ├── SpatialInputHandler.cs  # Gesture/click input
+│   ├── ConversationPanelRenderer.cs # Experimental world-locked text panel
 │   └── Shaders/                # D3D11 shaders (shared with the viewer scaffold)
 ├── Models/
 │   └── FloorPlan.cs            # Floor plan metadata (image URI, size in meters, north rotation)
 ├── Services/
 │   ├── HermesApiService.cs     # HTTPS client to Hermes backend (goal, floor-plan, feedback)
-│   ├── TelegramService.cs      # Telegram Bot API wrapper + Credential Vault storage
+│   ├── TelegramService.cs      # Provisional authenticated relay client
+│   ├── ConversationSession.cs  # Single-turn state and cancellation coordination
+│   ├── ConversationController.cs # Keyboard interaction and response presentation
+│   ├── MediaCaptureService.cs  # Photo and voice capture adapter
 │   ├── FloorPlanService.cs     # Floor plan bitmap loading + affine transform solver
 │   ├── CalibrationService.cs   # Multi-point calibration (user taps known floor-plan points)
 │   ├── SpatialMappingService.cs  # Wraps SpatialSurfaceObserver
@@ -94,6 +127,7 @@ HololensHermes/
 │   └── CompassService.cs      # IMU magnetometer heading (reused from viewer scaffold)
 ├── privacy/
 │   └── index.html              # Privacy policy (served via GitHub Pages)
+├── Relay/                      # Non-production Telegram pairing relay prototype
 ├── tests/HololensHermes.Tests/ # Cross-platform tests for platform-neutral logic
 ├── AGENT_INTERFACE_PLAN.md     # Remaining work and end-to-end acceptance criteria
 ├── Properties/
@@ -116,8 +150,8 @@ HololensHermes/
 | Windows 10 SDK | **10.0.19041.0** (included in UWP workload) |
 | HoloLens 1 | Developer Mode enabled |
 | Cable | Micro-USB to USB-A |
-| Hermes backend | Running and reachable from the HoloLens (Wi-Fi or USB RNDIS) |
-| Telegram bot | Created via @BotFather; bot token (bot id) provided in-app |
+| Hermes relay | The included relay needs a compatible external agent before conversation can work |
+| Telegram bot | Must be operated and paired by the future trusted relay; no bot token should be entered on the device |
 
 ---
 
@@ -125,6 +159,10 @@ HololensHermes/
 
 Use MSBuild from Visual Studio 2022. The cross-platform `dotnet build` CLI
 cannot resolve Windows XAML targets.
+
+The separate .NET 8 pairing relay builds with
+`dotnet build Relay\HololensHermes.Relay.csproj`. Its configuration and safety
+limitations are described below.
 
 ```powershell
 $msbuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"
@@ -161,6 +199,49 @@ Output lands in `AppPackages\HololensHermes_1.0.0.0_x86_Test\`.
 
 ---
 
+## Pairing Relay Prototype
+
+The .NET 8 relay is **not production-ready**. It supports one-device Telegram
+pairing and forwards bounded turns and reply-image requests to a separately
+configured agent implementing the provisional contract. It does not itself
+provide an agent, speech-to-text, or Telegram conversation forwarding.
+Without an agent, turn and image endpoints return HTTP 503. Use a dedicated
+test bot, not a production bot or another active poller.
+
+Provide these settings through the host's secret/configuration mechanism:
+
+- `Relay__DeviceToken`: a cryptographically random bearer token, 32-256
+  characters, shared with the headset.
+- `Relay__BotUsername`: the test bot username without `@`.
+- `Relay__BotToken`: the test bot token, kept on the relay only.
+- `Relay__EnablePolling`: `true` to enable Telegram polling; when false,
+  pairing requests return 503.
+- `Relay__AgentBaseAddress`: HTTPS base address of a trusted agent implementing
+  the turn and image contract in [AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md).
+- `Relay__AgentToken`: bearer token for that agent, kept on the relay only.
+  Configure both agent settings together; leave both unset to disable turns.
+
+Configure Kestrel with an HTTPS endpoint and a certificate trusted by the
+headset. The relay rejects HTTP and does not trust forwarded-protocol headers,
+so TLS must terminate at Kestrel. Start it with `dotnet run --project
+Relay\HololensHermes.Relay.csproj`. Authenticated endpoint examples are in
+[Relay.http](./Relay/Relay.http); `/openapi/v1.json` also requires the bearer
+token.
+
+Pairing codes are single-use, expire after five minutes, and remain in memory
+only as hashes. Pairing and update offsets are lost on restart. The relay
+deliberately stops advancing Telegram updates when it encounters a non-pairing
+message instead of discarding it; messages may still expire on Telegram.
+The relay forwards the paired Telegram chat ID, submitted text or media, and
+turn metadata to the configured agent. It does not forward the Telegram bot
+token. Image references are authorized for the current pairing for five
+minutes in memory and invalidated by re-pairing. Telegram HTTP tracing or external monitoring must not log
+bot-token URLs. Before production, implement durable state, per-device
+authentication, Telegram message routing, a compatible Hermes/STT agent, and
+security review.
+
+---
+
 ## Deploy to HoloLens
 
 ### 1. Enable Developer Mode on HoloLens
@@ -180,7 +261,12 @@ Connect the HoloLens with a **Micro-USB to USB-A** cable. Windows installs a
 # Locate the tool
 $wadc = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin"
     -Recurse -Filter "WinAppDeployCmd.exe" |
-    Sort-Object FullName | Select-Object -Last 1).FullName
+    Where-Object { $_.Directory.Name -eq 'x64' } |
+    Sort-Object {
+        $version = $null
+        if ([version]::TryParse($_.Directory.Parent.Name, [ref]$version)) { $version }
+        else { [version]'0.0' }
+    } | Select-Object -Last 1).FullName
 
 # Install the .appx + dependencies
 $pkg = "AppPackages\HololensHermes_1.0.0.0_x86_Test"
@@ -237,11 +323,10 @@ Triggered by a `v*.*.*` git tag. Same build as above plus:
 
 This prototype requests a coarse Windows location estimate at startup and
 stores it in memory; the running app does not currently send it to Hermes.
-The Telegram and Hermes service wrappers can make HTTPS requests if called,
-but are not connected to the running interaction flow. The Telegram prototype
-stores credentials in the Windows Credential Vault and includes its bot token
-in Telegram API requests when used. No photo or voice recording/upload flow is
-implemented. See the [privacy policy](./privacy/index.html) for the current
+The experimental conversation flow can send text, photos, and voice to an
+HTTPS relay selected by the user. The relay client accepts a device bearer token
+in memory and has no bot-token storage; credentials stored by older prototype
+versions are not automatically removed. See the [privacy policy](./privacy/index.html) for the current
 behavior and the [agent interface plan](./AGENT_INTERFACE_PLAN.md) for the
 privacy work required before adding media transmission.
 

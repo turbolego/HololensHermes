@@ -1,0 +1,35 @@
+@baseUrl = https://localhost:5001
+@deviceToken = replace-with-device-token
+@pairingId = 00000000-0000-0000-0000-000000000001
+@imageId = 00000000-0000-0000-0000-000000000002
+
+### Request a pairing ticket
+POST {{baseUrl}}/v1/pairings
+Authorization: Bearer {{deviceToken}}
+Content-Type: application/json
+
+{}
+
+### Check a pairing ticket
+GET {{baseUrl}}/v1/pairings/{{pairingId}}
+Authorization: Bearer {{deviceToken}}
+
+### Submit a text turn after pairing and configuring a compatible agent
+POST {{baseUrl}}/v1/turns
+Authorization: Bearer {{deviceToken}}
+Content-Type: multipart/form-data; boundary=example-boundary
+
+--example-boundary
+Content-Disposition: form-data; name="metadata"
+Content-Type: application/json
+
+{"correlationId":"e5a89e78-f3ed-4e4b-9ba7-1bcad29bb2ec","type":"text","text":"Hello","mediaBytes":0}
+--example-boundary--
+
+### Download an image ID returned by a successful turn
+GET {{baseUrl}}/v1/media/{{imageId}}
+Authorization: Bearer {{deviceToken}}
+
+### OpenAPI description
+GET {{baseUrl}}/openapi/v1.json
+Authorization: Bearer {{deviceToken}}

@@ -69,6 +69,7 @@
     <Compile Include="Program.cs" />
     <Compile Include="Common\CameraResources.cs" />
     <Compile Include="Common\DeviceResources.cs" />
+    <Compile Include="Common\DispatcherSynchronizationContext.cs" />
     <Compile Include="Common\DirectXHelper.cs" />
     <Compile Include="Common\Disposer.cs" />
     <Compile Include="Common\InteropStatics.cs" />
@@ -76,16 +77,20 @@
     <Compile Include="Common\StepTimer.cs" />
     <Compile Include="Content\ShaderStructures.cs" />
     <Compile Include="Content\SpatialInputHandler.cs" />
+    <Compile Include="Content\ConversationPanelRenderer.cs" />
     <Compile Include="Content\FloorPlanRenderer.cs" />
     <Compile Include="Content\SpatialMappingRenderer.cs" />
     <Compile Include="Content\AnchorRenderer.cs" />
     <Compile Include="Models\FloorPlan.cs" />
-    <Compile Include="Models\StoredCredential.cs" />
     <Compile Include="Navigation\AccessibleGuidance.cs" />
     <Compile Include="Navigation\IndoorNavigation.cs" />
     <Compile Include="Services\CompassService.cs" />
+    <Compile Include="Services\ConversationSession.cs" />
+    <Compile Include="Services\ConversationController.cs" />
+    <Compile Include="Services\ConversationGestureLayout.cs" />
     <Compile Include="Services\HermesApiService.cs" />
     <Compile Include="Services\LocationService.cs" />
+    <Compile Include="Services\MediaCaptureService.cs" />
     <Compile Include="Services\TelegramService.cs" />
     <Compile Include="Services\FloorPlanService.cs" />
     <Compile Include="Services\GuidanceFeedbackService.cs" />
@@ -110,7 +115,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="Properties\Default.rd.xml" />
+    <Content Include="Properties\Default.rd.xml" />
   </ItemGroup>
 
   <ItemGroup>

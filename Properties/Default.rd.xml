@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Directives xmlns="http://schemas.microsoft.com/netfx/2013/01/metadata">
   <Application>
+    <Type Name="HololensHermes.Services.RelayTurnRequest" Serialize="Required All" />
+    <Type Name="HololensHermes.Services.RelayTurnResult" Serialize="Required All" />
+    <Type Name="HololensHermes.Services.RelayPairing" Serialize="Required All" />
+    <Type Name="HololensHermes.Services.RelayPairingStatus" Serialize="Required All" />
   </Application>
 </Directives>
