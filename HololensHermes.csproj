@@ -122,6 +122,7 @@
     <Compile Include="Services\FloorPlanService.cs" />
     <Compile Include="Services\GuidanceFeedbackService.cs" />
     <Compile Include="Services\HologramPackageReader.cs" />
+    <Compile Include="Services\HologramSenderPolicy.cs" />
     <Compile Include="Services\CalibrationService.cs" />
     <Compile Include="Services\SpatialMappingService.cs" />
     <Compile Include="Services\AnchorStoreService.cs" />

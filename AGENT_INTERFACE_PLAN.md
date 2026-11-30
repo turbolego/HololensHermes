@@ -42,9 +42,10 @@ Actual deployment and compatibility with the headset remain unverified.
 
 TDLib reports QR links through authorization-state updates and can require a
 two-step verification password after scanning. The client handles these
-states and keeps the encrypted database key in PasswordVault. It asks for the
-API ID and hash again on each launch. Session persistence, QR refresh, error
-recovery, and logout require device validation.
+states and keeps the encrypted database key and Telegram app API ID/hash in
+Windows PasswordVault. The Settings flow can replace the saved API ID/hash or
+log out and remove the saved credentials. QR refresh, account session
+persistence, error recovery, and logout still require device validation.
 
 Restrict conversation access and presentation to the chat the user selects.
 The client encodes 48 kHz mono PCM as an Ogg/Opus voice note; the
@@ -68,6 +69,10 @@ Those pieces are not yet connected into a working Hermes agent interface:
 - The TDLib client has keyboard and gaze/air-tap controls, a holographic
   panel, media capture, speech, and selected-chat updates. These paths have
   not been verified against a real Telegram account or HoloLens hardware.
+- Incoming ZIP hologram documents are bounded and validated before rendering.
+  The receiver imports only incoming documents whose sender is the bot user
+  for the selected private chat; the SHA-256 checksum is an integrity check,
+  not sender authentication. This path has not been verified on HoloLens.
 - The optional legacy conversation flow remains wired to the provisional relay;
   Telegram conversation updates are not routed through that relay.
 - A non-production, single-device relay prototype implements Telegram pairing

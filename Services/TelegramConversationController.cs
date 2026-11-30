@@ -54,6 +54,7 @@ namespace HololensHermes.Services
         private Mode mode = Mode.ApiId;
         private int apiId;
         private long chatId;
+        private long selectedBotUserId;
         private string chatTitle;
         private bool processingAuthorization;
         private bool sendingMedia;
@@ -504,6 +505,7 @@ namespace HololensHermes.Services
             lastPhoto = null;
             lastPhotoMessageId = 0;
             showingImage = false;
+            selectedBotUserId = 0;
         }
 
         private void AcceptInput()
@@ -693,6 +695,7 @@ namespace HololensHermes.Services
             chats.Clear();
             chats.AddRange(loaded);
             chatId = 0;
+            selectedBotUserId = 0;
             client.SelectChat(0);
             messages.Clear();
             ClearHologramDownloadState();
@@ -708,6 +711,7 @@ namespace HololensHermes.Services
         private async Task OpenChatAsync(TdApi.Chat chat)
         {
             chatId = chat.Id;
+            selectedBotUserId = 0;
             chatTitle = chat.Title;
             client.SelectChat(chatId);
             messages.Clear();
@@ -721,11 +725,18 @@ namespace HololensHermes.Services
             loadingChat = true;
             try
             {
+                var privateChat = chat.Type as TdApi.ChatTypePrivate;
+                if (privateChat != null)
+                {
+                    var user = (TdApi.User)await client.SendAsync(new TdApi.GetUser(privateChat.UserId));
+                    if (user.Type is TdApi.UserTypeBot) selectedBotUserId = user.Id;
+                }
                 history = (TdApi.Messages)await client.SendAsync(new TdApi.GetChatHistory(chatId, 0, 0, 30, false));
             }
             catch
             {
                 chatId = 0;
+                selectedBotUserId = 0;
                 client.SelectChat(0);
                 throw;
             }
@@ -736,6 +747,7 @@ namespace HololensHermes.Services
             mode = Mode.Viewing;
             ShowConversation();
             var latestModel = OrderedMessages().Where(item => !item.IsOutgoing && IsHologramDocument(item))
+                .Where(IsTrustedHologramMessage)
                 .LastOrDefault();
             if (latestModel != null) QueueHologramDownload(latestModel);
         }
@@ -835,9 +847,18 @@ namespace HololensHermes.Services
                 mimeType == "application/x-zip-compressed" || mimeType == "application/octet-stream";
         }
 
+        private bool IsTrustedHologramMessage(TdApi.Message message)
+        {
+            var sender = message == null ? null : message.SenderId as TdApi.MessageSenderUser;
+            return sender != null && HologramSenderPolicy.IsTrustedMessage(
+                selectedBotUserId, sender.UserId, message.IsOutgoing);
+        }
+
         private string ModelMessageText(TdApi.Message message, TdApi.MessageDocument content)
         {
             var document = content == null ? null : content.Document;
+            if (!IsTrustedHologramMessage(message))
+                return "[3D model ignored: sender is not the selected private bot]";
             var key = Tuple.Create(message.ChatId, message.Id);
             string modelName;
             if (importedHolograms.TryGetValue(key, out modelName))
@@ -850,7 +871,8 @@ namespace HololensHermes.Services
 
         private void QueueHologramDownload(TdApi.Message message)
         {
-            if (disposed || message == null || message.ChatId != chatId || !IsHologramDocument(message))
+            if (disposed || message == null || message.ChatId != chatId ||
+                !IsHologramDocument(message) || !IsTrustedHologramMessage(message))
                 return;
             var key = Tuple.Create(message.ChatId, message.Id);
             if (!attemptedHologramDownloads.Add(key)) return;

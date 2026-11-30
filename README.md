@@ -82,9 +82,12 @@ Keep QR links private and do not enter credentials into the relay build.
 
 ### Telegram hologram attachments
 
-The TDLib client accepts incoming `.zip` documents in the selected chat. A
-package must contain `manifest.json` and `model.glb`; an optional `preview.png`
-is ignored. The manifest requires `schemaVersion: 1`, `assetId`, `name`,
+The TDLib client downloads incoming `.zip` documents only from the bot user
+associated with the selected private chat; messages from other senders and
+outgoing documents are not imported. This sender check authenticates the
+Telegram origin separately from the package checksum. A package must contain
+`manifest.json` and `model.glb`; an optional `preview.png` is ignored. The
+manifest requires `schemaVersion: 1`, `assetId`, `name`,
 `format: "glb"`, `units: "meters"`, and the SHA-256 of the exact `model.glb`
 bytes. `recommendedScale` defaults to `1`, and `placement` may be `front` or
 `surface`. For example:
@@ -118,6 +121,23 @@ implemented. See [PLAN3_REMAINING.md](./PLAN3_REMAINING.md) for the remaining
 generation, placement, persistence, scene-control, and device-validation work.
 No Meshy/Hermes MCP server is required by the headset receiver; generation and
 delivery remain external Hermes-side work.
+
+#### Generate a test cube
+
+On a machine with the .NET 8 SDK and this repository, generate a deterministic,
+untextured one-metre cube package:
+
+```powershell
+dotnet run --project Tools\HologramPackageTool\HologramPackageTool.csproj -- cube C:\temp\hermes-cube.zip
+```
+
+The destination directory must exist and the output file must not already
+exist. The tool validates the ZIP using the same package reader as the app.
+Make the file available to the Hermes gateway host and ask Hermes to send it
+as a Telegram document, for example using `MEDIA:C:\temp\hermes-cube.zip`
+when that path is accessible to Hermes. Adjust the path for the host OS and
+Docker volume, if applicable. This command does not send the file or configure
+Hermes; end-to-end Telegram delivery and headset rendering remain unverified.
 
 ### Legacy relay controls
 
