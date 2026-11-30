@@ -8,7 +8,7 @@ using Windows.Storage.Streams;
 
 namespace HololensHermes.Services
 {
-    /// <summary>Captures media in memory for the provisional relay client.</summary>
+    /// <summary>Captures media in memory for conversation clients.</summary>
     public sealed class MediaCaptureService : IConversationCapture
     {
         private readonly SemaphoreSlim _captureLock = new SemaphoreSlim(1, 1);
@@ -85,10 +85,40 @@ namespace HololensHermes.Services
             }
         }
 
+#if TDLIB
+        public async Task<byte[]> RecordTelegramVoiceAsync(TimeSpan duration, CancellationToken cancellationToken)
+        {
+            if (duration <= TimeSpan.Zero || duration > ConversationSession.MaximumVoiceDuration)
+                throw new ArgumentOutOfRangeException("duration");
+            await _captureLock.WaitAsync(cancellationToken);
+            try
+            {
+                using (var capture = new MediaCapture())
+                using (var stream = new InMemoryRandomAccessStream())
+                {
+                    await capture.InitializeAsync(new MediaCaptureInitializationSettings
+                    {
+                        StreamingCaptureMode = StreamingCaptureMode.Audio
+                    });
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var profile = MediaEncodingProfile.CreateWav(AudioEncodingQuality.High);
+                    profile.Audio = AudioEncodingProperties.CreatePcm(48000, 1, 16);
+                    await capture.StartRecordToStreamAsync(profile, stream);
+                    try { await Task.Delay(duration, cancellationToken); }
+                    finally { await capture.StopRecordAsync(); }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var wave = await ReadCaptureAsync(stream, 3 * 1024 * 1024, cancellationToken);
+                    return await Task.Run(() => TelegramVoiceEncoder.Encode(wave), cancellationToken);
+                }
+            }
+            finally { _captureLock.Release(); }
+        }
+#endif
+
         private static async Task<byte[]> ReadCaptureAsync(InMemoryRandomAccessStream stream, int limit, CancellationToken cancellationToken)
         {
             if (stream.Size == 0 || stream.Size > (ulong)limit)
-                throw new InvalidOperationException("Captured media is empty or exceeds the relay size limit.");
+                throw new InvalidOperationException("Captured media is empty or exceeds the size limit.");
             stream.Seek(0);
             var bytes = new byte[(int)stream.Size];
             using (var reader = new DataReader(stream.GetInputStreamAt(0)))

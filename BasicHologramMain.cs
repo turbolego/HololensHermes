@@ -46,7 +46,11 @@ namespace HololensHermes
         private AnchorRenderer anchorRenderer;
         private SpatialMappingRenderer spatialMappingRenderer;
         private ConversationPanelRenderer conversationPanelRenderer;
+#if TDLIB
+        private TelegramConversationController conversationController;
+#else
         private ConversationController conversationController;
+#endif
         private GuidanceFeedbackService conversationSpeechService;
 
         private SpatialInputHandler spatialInputHandler;
@@ -148,10 +152,16 @@ namespace HololensHermes
             spatialMappingRenderer = new SpatialMappingRenderer(deviceResources);
             conversationPanelRenderer = new ConversationPanelRenderer(deviceResources);
             conversationSpeechService = new GuidanceFeedbackService();
+#if TDLIB
+            conversationController = new TelegramConversationController(ShowConversationText,
+                (bytes, caption, cancellationToken) => conversationPanelRenderer.SetImageAsync(bytes, cancellationToken, caption),
+                conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService());
+#else
             conversationController = new ConversationController(ShowConversationText, new MediaCaptureService(),
                 (address, token) => new TelegramService(address, token), conversationSpeechService.SpeakAsync,
                 (bytes, cancellationToken) => conversationPanelRenderer.SetImageAsync(bytes, cancellationToken),
                 conversationSpeechService.StopSpeech);
+#endif
             InitializeConversationPanel();
 
             spatialInputHandler = new SpatialInputHandler();

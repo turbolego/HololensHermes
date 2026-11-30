@@ -1,5 +1,62 @@
 # HoloLens Hermes agent interface: remaining work
 
+## Current direction: direct Telegram client
+
+The planned runtime is a TDLib-based Telegram user client on HoloLens 1. The
+user signs in to Telegram, selects the existing Hermes bot conversation, and
+sends and receives messages through Telegram. The Hermes gateway, relay,
+identity-to-Hermes-session resolver, and Telegram OIDC are not required for
+this path. The probe and relay documented below are historical development
+tools, not dependencies of the direct client, which is now the default build.
+The provisional relay remains available as an explicit legacy build.
+
+TDLib's [UWP example](https://github.com/tdlib/td/tree/fb93d53452290a7d3baa471e0e527e2a81e3411d/example/uwp)
+includes an x86 build path. Building the native SDK and running it on HoloLens 1
+are separate requirements. Revision `fb93d53452290a7d3baa471e0e527e2a81e3411d`
+built as an x86 UWP WinRT component with Visual Studio 2022 and Windows SDK
+10.0.26100.0. Debug and Release x86 builds complete with UWP 6.2.14 and
+.NET Native 2.2, but account login and HoloLens compatibility have not been
+verified.
+Telegram requires an application-specific API ID and hash from
+[my.telegram.org](https://my.telegram.org); do not commit them, account
+credentials, QR login links, or authorization data.
+
+### Reproducing the TDLib x86 package
+
+Install Visual Studio's C++ UWP workload, CMake, and Git. From PowerShell,
+create dedicated checkouts at the default ignored locations and build them:
+
+```powershell
+git clone https://github.com/tdlib/td.git .tdlib-build\td
+git -C .tdlib-build\td checkout --detach fb93d53452290a7d3baa471e0e527e2a81e3411d
+git clone https://github.com/microsoft/vcpkg.git .tdlib-build\vcpkg
+git -C .tdlib-build\vcpkg checkout --detach c3867e714dd3a51c272826eea77267876517ed99
+.\scripts\prepare-tdlib.ps1
+```
+
+The script checks both revisions, builds the x86 WinRT DLL, metadata,
+OpenSSL, and zlib, and copies them to `.tdlib-build\lib\x86`. For checkouts
+elsewhere, pass `-TdRoot` and `-VcpkgRoot` to the script. Generated binaries
+are not checked in.
+Actual deployment and compatibility with the headset remain unverified.
+
+TDLib reports QR links through authorization-state updates and can require a
+two-step verification password after scanning. The client handles these
+states and keeps the encrypted database key in PasswordVault. It asks for the
+API ID and hash again on each launch. Session persistence, QR refresh, error
+recovery, and logout require device validation.
+
+Restrict conversation access and presentation to the chat the user selects.
+The client encodes 48 kHz mono PCM as an Ogg/Opus voice note; the
+legacy relay capture uses M4A. Verify microphone format support on the headset
+and confirm that the existing Hermes bot handles Telegram voice notes.
+
+Before distribution, review [Telegram's API terms](https://core.telegram.org/api/terms)
+and [content licensing terms](https://telegram.org/tos/content-licensing),
+including their client functionality, disclosure, and AI-data-use requirements.
+The latter describes narrowly scoped consent exceptions; their applicability to
+the intended Hermes bot interaction needs review and must not be assumed.
+
 ## Current state
 
 The repository is a HoloLens 1 UWP/Direct3D prototype. It has platform-neutral
@@ -8,9 +65,11 @@ guidance logic, plus HoloLens rendering and speech-synthesis components.
 Those pieces are not yet connected into a working Hermes agent interface:
 
 - `HermesApiService` is not connected and no route is loaded by the app.
-- A conversation flow with keyboard entry and gaze/air-tap actions, holographic text panel, media capture,
-  and speech presentation are wired to a provisional relay client, but have not
-  been verified on HoloLens hardware. Telegram conversation updates are not routed.
+- The TDLib client has keyboard and gaze/air-tap controls, a holographic
+  panel, media capture, speech, and selected-chat updates. These paths have
+  not been verified against a real Telegram account or HoloLens hardware.
+- The optional legacy conversation flow remains wired to the provisional relay;
+  Telegram conversation updates are not routed through that relay.
 - A non-production, single-device relay prototype implements Telegram pairing
   and keeps the chat ID in memory. It can forward turns and image retrieval to
   a separately configured compatible agent; without one those endpoints return 503.
@@ -20,6 +79,119 @@ Those pieces are not yet connected into a working Hermes agent interface:
   the UWP app, camera/microphone, or HoloLens rendering. It also exercises the
   provisional relay client with a fake HTTP handler and a loopback TLS fixture,
   and exercises turn coordination with fake adapters.
+
+## Experimental shared-gateway probe
+
+`Tools/HermesGatewayProbe` is a local operator-only proof of concept, not a
+headset backend or Telegram account login. It uses `hermes gateway attach --json`
+without start/recovery, redeems the one-use ticket on a loopback WebSocket, and
+checks the gateway's profile and instance. It targets the canonical protocol at
+Hermes revision `4b8866474cc77db7ae114af514ef0f7bf4fac236`; other or unknown
+gateway revisions are refused rather than assumed compatible. A running Hermes
+gateway at that revision, the `hermes` CLI, and .NET 8 are required on the same
+machine and under the same OS user.
+
+```powershell
+dotnet run --project Tools\HermesGatewayProbe -- --list
+dotnet run --project Tools\HermesGatewayProbe -- --session "<listed-id>" --history
+dotnet run --project Tools\HermesGatewayProbe -- --session "<listed-id>" --send
+dotnet run --project Tools\HermesGatewayProbe -- --session "<listed-id>" --watch
+```
+
+Use `--hermes <executable>` if the CLI is not on PATH. `--history` explicitly
+prints the selected session's private transcript; `--send` reads one line from
+standard input, submits it to the selected conversation, and may trigger agent
+actions. The probe lists Telegram-labelled live and stored sessions, attaches
+only an explicitly selected listed ID, and correlates streamed events with the
+resulting admission. A timeout, disconnect, replay gap, or failed RPC after
+submission may leave its outcome unknown: inspect Hermes before sending again.
+There is no automatic retry, reconnect, or session creation.
+`--watch` instead waits for the first completed turn on the selected session
+and prints selected event types, sequence numbers, response text and status as
+JSON lines. It neither submits a prompt nor proves which client initiated the
+turn. It can expose private response text, and it stops on an unsuccessful or
+indeterminate completion, event gap, cancellation, or the three-minute deadline.
+`--watch` and `--send` cannot be combined. Successful runs explicitly detach;
+on failure or cancellation the socket is closed without interrupting the turn.
+
+**The listing does not identify a Telegram account, chat ID, or current DM.**
+It can include group chats and historical sessions whose route was superseded.
+An operator must independently establish the intended session; selection is not
+authentication. A local gateway prompt is not proven to mirror into Telegram.
+The fake loopback tests validate wire behavior only. This probe has not been
+tested against a real Hermes gateway or a HoloLens, and must not be exposed as
+a remote/device API or used to authorize headset users.
+
+For the superseded gateway approach, before implementing device login or connecting the headset, verify the selected
+session with a real gateway and establish a trusted Telegram identity-to-current-
+session mapping and delivery semantics. Telegram OIDC, revocable per-device
+credentials, shared-session relay integration, media handling, and hardware
+validation remain unimplemented.
+
+### Probe operation inventory
+
+The probe makes these gateway calls:
+
+| Operation | Current behavior |
+| --- | --- |
+| `runtime.describe` | Checks the attached instance and profile against the local bootstrap. |
+| `session.list` | Lists live and paginated stored rows labelled `telegram`; it does not prove a chat or user identity. |
+| `session.resume` | Attaches the selected listed session; history is returned in its snapshot only when `--history` is requested. |
+| `prompt.submit` | `--send` submits one text prompt using a unique input ID, then matches events by session and admission. |
+| `session.detach` | Drops the subscription after a successful operation. |
+
+It does not call `session.history`, `session.events.since`, `session.interrupt`,
+or `client.capabilities`. `--watch` consumes the selected session's events until
+one terminal turn; it is not a continuous client. The probe does not recover
+missed events, reconnect, handle server-to-client requests, render interactive
+approvals, authenticate Telegram accounts, resolve current routes, or route
+Telegram messages. Unexpected server requests and replay gaps fail rather than
+being handled. A production client needs those lifecycle and authorization
+capabilities before it can serve the headset.
+
+The pinned upstream
+[session listing](https://github.com/NousResearch/hermes-agent/blob/4b8866474cc77db7ae114af514ef0f7bf4fac236/gateway/session_listing.py)
+does not expose a chat ID or Telegram user ID in picker rows. Its
+[route recovery](https://github.com/NousResearch/hermes-agent/blob/4b8866474cc77db7ae114af514ef0f7bf4fac236/gateway/session_route_recovery.py)
+can mount a superseded messaging session as detached history. Neither a
+Telegram label nor the ability to resume it establishes the active private DM.
+
+### Real-gateway verification procedure
+
+This procedure has **not** been executed here: the Hermes CLI and a configured
+test gateway are unavailable. It requires the pinned revision and an existing,
+isolated test bot conversation. Run it locally as the same OS user as the
+gateway; never expose or record the bootstrap ticket, transcript, credentials,
+or personal chat IDs. Do not start or recover the gateway through the probe.
+
+1. Establish the active Hermes profile, Telegram account, private chat and
+   current route through an authoritative operator-controlled Hermes mechanism.
+   If these cannot be independently verified, stop: do not infer them from
+   titles, history previews, timestamps, or the probe's Telegram label.
+2. Run `--list`, select only the independently verified session ID, and run
+   `--history`. Confirm the expected test conversation locally. This displays
+   the full returned history and can exceed the probe's 2 MiB frame limit.
+3. Ensure the test conversation is idle. Run `--watch`, wait for its watching
+   notice, then send a harmless unique marker from the test Telegram account.
+   Compare the observed response and the subsequent `--history` with the
+   Telegram conversation. Watch ends at the first completed session turn, which
+   could be concurrent or already in flight; an event alone does not establish
+   that the marker caused it. Report inconclusive if correlation is unclear.
+4. Run `--send` on the same verified session and enter a different harmless
+   marker. Compare the probe's response and subsequent history with Telegram.
+   Record separately whether the submitted message and the assistant response
+   appear in Telegram. A successful gateway admission or local response does
+   not itself establish either form of Telegram delivery.
+5. After detach, send another normal test message through Telegram and verify
+   that the existing bot still works. Re-run `--history` to check reattachment
+   and preserved context. Do not automatically resend if a submission times
+   out or its outcome is uncertain.
+
+Record pass, fail, or inconclusive for identity, history, inbound events,
+outbound request visibility, outbound response visibility, reattachment and
+continued bot operation. Do not record sensitive content. Repeat after supported
+route changes such as `/new` only in the isolated test conversation; the current
+probe has no authoritative way to verify the new route or reject old history.
 
 ## Provisional relay client contract
 
@@ -128,7 +300,7 @@ currently testable path from coarse venue selection through calibration to
 world-target guidance. They are not substitutes for the media, Telegram, or
 device-level tests below.
 
-## Recommended architecture
+## Previous relay architecture (superseded)
 
 Treat Telegram as the communication channel, but keep bot credentials and
 Telegram polling on a trusted Hermes-side relay. The HoloLens app should
@@ -144,7 +316,7 @@ be rendered as readable holographic text and spoken using the existing speech
 synthesis capability. A navigation intent may additionally produce a validated
 route; ordinary assistant text must not be interpreted as a spatial target.
 
-## Work remaining
+## Previous relay work items (superseded)
 
 ### 1. Agree on the Hermes/Telegram contract
 

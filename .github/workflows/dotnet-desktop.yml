@@ -19,6 +19,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Checkout TDLib
+        uses: actions/checkout@v7
+        with:
+          repository: tdlib/td
+          ref: fb93d53452290a7d3baa471e0e527e2a81e3411d
+          path: .tdlib-build/td
+
+      - name: Checkout vcpkg
+        uses: actions/checkout@v7
+        with:
+          repository: microsoft/vcpkg
+          ref: c3867e714dd3a51c272826eea77267876517ed99
+          path: .tdlib-build/vcpkg
+
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v3
 
@@ -35,8 +49,14 @@ jobs:
             --installPath "$vsPath" `
             --add Microsoft.VisualStudio.Component.Windows10SDK.19041 `
             --add Microsoft.VisualStudio.ComponentGroup.UWP.MSBuild `
+            --add Microsoft.VisualStudio.ComponentGroup.UWP.VC `
+            --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
             --quiet --norestart --force
           if ($LASTEXITCODE -notin @(0, 3010)) { exit $LASTEXITCODE }
+
+      - name: Build TDLib x86
+        shell: powershell
+        run: .\scripts\prepare-tdlib.ps1
 
       # Generate a throw-away self-signed cert for this run.
       # The password "ci" overrides the <PackageCertificatePassword> in the .csproj.
@@ -57,7 +77,7 @@ jobs:
 
       - name: Build and package Release x86
         run: >
-          msbuild HololensHermes.csproj
+          msbuild HololensHermes.csproj /restore
           /t:Publish
           /p:Configuration=Release
           /p:Platform=x86
@@ -82,6 +102,7 @@ jobs:
           path: |
             AppPackages/**/*.appxupload
             AppPackages/**/*.appx
+            AppPackages/**/*.msix
             AppPackages/**/*.appxsym
             AppPackages/**/Dependencies/**
             AppPackages/**/Install.ps1

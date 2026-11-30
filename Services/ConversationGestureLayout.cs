@@ -7,7 +7,7 @@ namespace HololensHermes.Services
     internal enum ConversationGestureAction
     {
         None = 0, Photo = 1, Voice = 2, Pair = 4, CheckPairing = 8,
-        Cancel = 16, Image = 32, NextPage = 64
+        Cancel = 16, Image = 32, NextPage = 64, Settings = 128
     }
 
     internal static class ConversationGestureLayout
@@ -22,9 +22,17 @@ namespace HololensHermes.Services
             ConversationGestureAction.Photo, ConversationGestureAction.Voice,
             ConversationGestureAction.Pair, ConversationGestureAction.CheckPairing,
             ConversationGestureAction.Cancel, ConversationGestureAction.Image,
+#if TDLIB
+            ConversationGestureAction.NextPage, ConversationGestureAction.Settings
+#else
             ConversationGestureAction.NextPage
+#endif
         };
+#if TDLIB
+        internal static readonly string[] Labels = { "Photo", "Voice", "Chats", "Check", "Cancel", "Image", "Next", "Settings" };
+#else
         internal static readonly string[] Labels = { "Photo", "Voice", "Pair", "Check", "Cancel", "Image", "Next" };
+#endif
 
         internal static ConversationGestureAction HitTest(Vector3 origin, Vector3 direction, Matrix4x4 world)
         {

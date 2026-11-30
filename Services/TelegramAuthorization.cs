@@ -1,0 +1,103 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using Windows.Storage;
+using TdApi = Telegram.Td.Api;
+
+namespace HololensHermes.Services
+{
+    internal enum TelegramAuthorizationStage
+    {
+        Starting,
+        WaitingForQrScan,
+        WaitingForPassword,
+        Ready,
+        Closing,
+        Closed,
+        Unsupported
+    }
+
+    internal sealed class TelegramAuthorizationState
+    {
+        public TelegramAuthorizationStage Stage { get; set; }
+        public string QrLink { get; set; }
+    }
+
+    internal sealed class TelegramAuthorization
+    {
+        private readonly TdLibClient client;
+        private readonly TelegramDatabaseKeyStore keyStore;
+        private readonly int apiId;
+        private readonly string apiHash;
+        private TelegramAuthorizationStage stage;
+
+        public TelegramAuthorization(TdLibClient client, TelegramDatabaseKeyStore keyStore, int apiId, string apiHash)
+        {
+            if (client == null) throw new ArgumentNullException("client");
+            if (keyStore == null) throw new ArgumentNullException("keyStore");
+            if (apiId <= 0) throw new ArgumentOutOfRangeException("apiId");
+            if (string.IsNullOrWhiteSpace(apiHash)) throw new ArgumentException("Telegram API hash is required.", "apiHash");
+            this.client = client;
+            this.keyStore = keyStore;
+            this.apiId = apiId;
+            this.apiHash = apiHash;
+        }
+
+        public async Task<TelegramAuthorizationState> ApplyAsync(TdApi.AuthorizationState state)
+        {
+            if (state == null) throw new ArgumentNullException("state");
+            if (state is TdApi.AuthorizationStateWaitTdlibParameters)
+            {
+                stage = TelegramAuthorizationStage.Starting;
+                var key = await keyStore.GetOrCreateAsync();
+                await client.SendAsync(new TdApi.SetTdlibParameters
+                {
+                    DatabaseDirectory = Path.Combine(ApplicationData.Current.LocalFolder.Path, "telegram"),
+                    DatabaseEncryptionKey = key,
+                    UseFileDatabase = true,
+                    UseChatInfoDatabase = true,
+                    UseMessageDatabase = true,
+                    ApiId = apiId,
+                    ApiHash = apiHash,
+                    SystemLanguageCode = "en",
+                    DeviceModel = "HoloLens",
+                    ApplicationVersion = "1.0"
+                });
+            }
+            else if (state is TdApi.AuthorizationStateWaitPhoneNumber)
+            {
+                stage = TelegramAuthorizationStage.Starting;
+                await client.SendAsync(new TdApi.RequestQrCodeAuthentication { OtherUserIds = new long[0] });
+            }
+            else if (state is TdApi.AuthorizationStateWaitOtherDeviceConfirmation)
+            {
+                var link = ((TdApi.AuthorizationStateWaitOtherDeviceConfirmation)state).Link;
+                if (string.IsNullOrWhiteSpace(link))
+                    throw new InvalidOperationException("Telegram returned an empty QR login link.");
+                stage = TelegramAuthorizationStage.WaitingForQrScan;
+                return new TelegramAuthorizationState { Stage = stage, QrLink = link };
+            }
+            else if (state is TdApi.AuthorizationStateWaitPassword)
+                stage = TelegramAuthorizationStage.WaitingForPassword;
+            else if (state is TdApi.AuthorizationStateReady)
+                stage = TelegramAuthorizationStage.Ready;
+            else if (state is TdApi.AuthorizationStateClosing || state is TdApi.AuthorizationStateLoggingOut)
+                stage = TelegramAuthorizationStage.Closing;
+            else if (state is TdApi.AuthorizationStateClosed)
+                stage = TelegramAuthorizationStage.Closed;
+            else
+                stage = TelegramAuthorizationStage.Unsupported;
+
+            return new TelegramAuthorizationState { Stage = stage };
+        }
+
+        public Task<TdApi.BaseObject> SubmitPasswordAsync(string password)
+        {
+            if (stage != TelegramAuthorizationStage.WaitingForPassword)
+                throw new InvalidOperationException("Telegram is not waiting for a password.");
+            if (string.IsNullOrEmpty(password))
+                throw new ArgumentException("A Telegram password is required.", "password");
+            return client.SendAsync(new TdApi.CheckAuthenticationPassword(password));
+        }
+    }
+}

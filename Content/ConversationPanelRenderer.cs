@@ -38,6 +38,7 @@ namespace HololensHermes.Content
         private bool _ready;
         private bool _placed;
         private byte[] _imagePixels;
+        private string _imageCaption;
         private ConversationGestureAction _gestureActions;
         private ConversationGestureAction _hoveredAction;
 
@@ -108,6 +109,7 @@ namespace HololensHermes.Content
         {
             _text = string.IsNullOrWhiteSpace(text) ? "No message." : text;
             _imagePixels = null;
+            _imageCaption = null;
             if (!_ready) return;
             _pages.Clear();
             using (var format = new SharpDX.DirectWrite.TextFormat(_resources.DWriteFactory, "Segoe UI", 40))
@@ -222,6 +224,11 @@ namespace HololensHermes.Content
                         target.DrawText(string.Format("{0} / {1}  (left/right)", _page + 1, _pages.Count),
                             footerFormat, new RawRectangleF(32, ConversationGestureLayout.FooterTop - 34, Width - 32, ConversationGestureLayout.FooterTop), brush);
                 }
+                else if (!string.IsNullOrEmpty(_imageCaption))
+                {
+                    target.DrawText(_imageCaption, footerFormat,
+                        new RawRectangleF(24, 24, 280, ConversationGestureLayout.FooterTop - 24), brush);
+                }
                 target.FillRectangle(new RawRectangleF(0, ConversationGestureLayout.FooterTop, Width, Height), background);
                 footerFormat.TextAlignment = SharpDX.DirectWrite.TextAlignment.Center;
                 footerFormat.ParagraphAlignment = SharpDX.DirectWrite.ParagraphAlignment.Center;
@@ -247,7 +254,7 @@ namespace HololensHermes.Content
             ReplaceTexture(pixels);
         }
 
-        public async Task SetImageAsync(byte[] encoded, CancellationToken cancellationToken)
+        public async Task SetImageAsync(byte[] encoded, CancellationToken cancellationToken, string caption = null)
         {
             if (encoded == null || encoded.Length == 0 || encoded.Length > TelegramService.MaxReplyImageBytes)
                 throw new ArgumentException("Image bytes are invalid.", "encoded");
@@ -290,6 +297,7 @@ namespace HololensHermes.Content
                 for (int row = 0; row < imageHeight; row++)
                     Array.Copy(source, row * imageWidth * 4, pixels, ((row + y) * Width + x) * 4, imageWidth * 4);
                 _imagePixels = pixels;
+                _imageCaption = caption;
                 UpdateTexture();
             }
         }

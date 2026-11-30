@@ -4,41 +4,43 @@
 <body>
 <article>
 <h1>Privacy Policy for HololensHermes</h1>
-<p><strong>Last updated:</strong> November 28, 2026</p>
+<p><strong>Last updated:</strong> November 29, 2026</p>
 
 <h2>Current prototype behavior</h2>
-<p>HololensHermes is an incomplete HoloLens 1 prototype. An experimental
-conversation flow can send text, photos and voice clips to an HTTPS relay
-chosen by the user. The included relay is not preconfigured and requires a
-separately configured compatible agent; this flow has not been verified on
-HoloLens hardware.</p>
+<p>HololensHermes is an incomplete HoloLens 1 prototype. The default
+experimental conversation client signs into your Telegram account and
+communicates directly with Telegram; it has not been verified on HoloLens
+hardware.</p>
 <ul>
 <li>The app requests a coarse location estimate through Windows location services and keeps the latest estimate in memory. The running app does not currently send this estimate to Hermes.</li>
 <li>Spatial mapping and head tracking use HoloLens sensors. The app does not upload spatial meshes.</li>
-<li>On an explicit photo or voice action, the app requests Windows camera or microphone access, captures the media in memory, and sends it to the configured relay. Voice clips are up to 30 seconds; photos are limited to 5 MiB and voice clips to 2 MiB. Cancelled or failed transmissions may already have reached the relay.</li>
-<li>Text replies are displayed and synthesized locally. The relay receives the device token, submitted text or media, and turn metadata. Its operator controls subsequent handling and retention.</li>
+<li>After you select a chat, the app loads its recent messages. Text you send and incoming replies are displayed; incoming text may also be spoken using Windows speech synthesis.</li>
+<li>On an explicit photo or voice action, the app requests Windows camera or microphone access and sends the captured media to the selected Telegram chat. Voice notes are up to 30 seconds; photos are limited to 5 MiB and encoded voice notes to 2 MiB. A failed or interrupted transmission may already have reached Telegram.</li>
+<li>Telegram processes account, chat and message data under its own terms and privacy policy. The selected bot and its operator, including the Hermes operator, receive messages and media you send to that bot and control their subsequent processing and retention.</li>
 </ul>
 
 <h2>Credentials and network services</h2>
-<p>The provisional relay client accepts a user-entered device bearer token and
-holds it in memory for the app session. It does not store a Telegram password or bot token.
-Credentials saved by older prototype versions are not automatically deleted
-from Windows Credential Vault. The experimental pairing flow displays a
-relay-issued one-time Telegram link and checks pairing status; the link is held
-only in memory. The relay is responsible for Telegram chat identification.
-The Hermes prototype can send goal text and
-optional coarse location fields to a configured Hermes endpoint when its
-methods are invoked.</p>
+<p>The app asks for your Telegram application API ID and hash on first use,
+then stores them in Windows PasswordVault for later launches. The Settings
+button can replace them or log out; logging out removes the saved API
+credentials and the local TDLib session database and encryption key. The app
+displays a temporary login QR code and may ask for your Telegram two-step
+password. Keep the QR code private. The app does not use a bot token for the
+direct client. TDLib stores an encrypted account database and cached files in
+the app's local storage; its database encryption key is stored in Windows
+PasswordVault. Media queued for sending is written to app temporary storage
+and normally deleted after a send completes or fails; interruption or an
+unknown send outcome can leave temporary files behind. Credentials saved by
+older prototype versions are not automatically deleted from Windows Credential
+Vault.</p>
 
-<h2>Future features</h2>
-<p>The included relay stores pairing state and the Telegram chat ID in memory
-only. If configured with a trusted agent, it forwards the chat ID, turn metadata,
-and submitted text or media to that agent and retrieves authorized reply images.
-The agent operator controls subsequent handling and retention. The relay does not
-implement Telegram conversation forwarding or speech-to-text. Before a production
-deployment, identify the relay and agent operators,
-retention, and user consent choices. Do not send sensitive information or
-production credentials through this prototype.</p>
+<h2>Legacy relay build</h2>
+<p>The optional legacy build sends entered text and captured media to an HTTPS
+relay selected by the user, using a device token kept in memory. The relay and
+any configured agent control subsequent handling and retention. It is not
+required by the default Telegram client.</p>
+<p>This prototype needs further security, privacy, and Telegram terms review
+before distribution. Do not use it to transmit sensitive information.</p>
 
 <h2>Contact</h2>
 <p>If you have questions, open an issue at:<br>

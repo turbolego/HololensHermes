@@ -12,7 +12,7 @@
     <DefaultLanguage>en-US</DefaultLanguage>
     <TargetPlatformIdentifier>UAP</TargetPlatformIdentifier>
     <TargetPlatformVersion>10.0.19041.0</TargetPlatformVersion>
-    <TargetPlatformMinVersion>10.0.10240.0</TargetPlatformMinVersion>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <MinimumVisualStudioVersion>15</MinimumVisualStudioVersion>
     <FileAlignment>512</FileAlignment>
     <ProjectTypeGuids>{A5A43C5B-DE2A-4C0C-9213-0A381AF9435A};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids>
@@ -60,7 +60,22 @@
   </PropertyGroup>
   <PropertyGroup>
     <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
+    <EnableTdLib Condition="'$(EnableTdLib)' == ''">true</EnableTdLib>
+    <TdLibDirectory Condition="'$(TdLibDirectory)' == ''">$(MSBuildProjectDirectory)\.tdlib-build\lib\x86</TdLibDirectory>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(EnableTdLib)' == 'true'">
+    <DefineConstants>$(DefineConstants);TDLIB</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(EnableTdLib)' == 'true'">
+    <Reference Include="$(TdLibDirectory)\Telegram.Td.winmd">
+      <Implementation>Telegram.Td.dll</Implementation>
+    </Reference>
+    <ReferenceCopyLocalPaths Include="$(TdLibDirectory)\Telegram.Td.dll" />
+    <ReferenceCopyLocalPaths Include="$(TdLibDirectory)\libcrypto-3.dll" />
+    <ReferenceCopyLocalPaths Include="$(TdLibDirectory)\libssl-3.dll" />
+    <ReferenceCopyLocalPaths Include="$(TdLibDirectory)\zlib1.dll" />
+  </ItemGroup>
 
   <ItemGroup>
     <Compile Include="BasicHologramMain.cs" />
@@ -92,6 +107,16 @@
     <Compile Include="Services\LocationService.cs" />
     <Compile Include="Services\MediaCaptureService.cs" />
     <Compile Include="Services\TelegramService.cs" />
+    <Compile Include="Services\TelegramDatabaseKeyStore.cs" />
+    <Compile Include="Services\TdLibClient.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TelegramAuthorization.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TelegramApiCredentials.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TelegramApiCredentialsStore.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TelegramQrCode.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TelegramQrMatrix.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TelegramVoiceEncoder.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TelegramSendTracker.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TelegramConversationController.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\FloorPlanService.cs" />
     <Compile Include="Services\GuidanceFeedbackService.cs" />
     <Compile Include="Services\CalibrationService.cs" />
@@ -101,6 +126,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Assets\HermesAgentLogo-LICENSE.txt" />
     <Content Include="Assets\StoreLogo.png" />
     <Content Include="Assets\Square150x150Logo.png" />
     <Content Include="Assets\Square44x44Logo.png" />
@@ -142,9 +168,22 @@
   <Import Project="$(MSBuildExtensionsPath)\Microsoft\WindowsXaml\v$(VisualStudioVersion)\Microsoft.Windows.UI.Xaml.CSharp.targets" />
   <Import Project="ms.fxcompile.targets" />
 
+  <Target Name="ValidateTdLibDirectory" BeforeTargets="ResolveReferences" Condition="'$(EnableTdLib)' == 'true'">
+    <Error Condition="'$(Platform)' != 'x86'"
+           Text="The TDLib build currently supports only HoloLens 1 x86." />
+    <Error Condition="!Exists('$(TdLibDirectory)\Telegram.Td.winmd') Or !Exists('$(TdLibDirectory)\Telegram.Td.dll') Or !Exists('$(TdLibDirectory)\libcrypto-3.dll') Or !Exists('$(TdLibDirectory)\libssl-3.dll') Or !Exists('$(TdLibDirectory)\zlib1.dll')"
+           Text="Set TdLibDirectory to the x86 TDLib build output containing Telegram.Td.winmd and the native DLLs." />
+  </Target>
+
   <ItemGroup>
+    <PackageReference Include="Concentus.Oggfile" Condition="'$(EnableTdLib)' == 'true'">
+      <Version>1.0.7</Version>
+    </PackageReference>
+    <PackageReference Include="ZXing.Net" Condition="'$(EnableTdLib)' == 'true'">
+      <Version>0.16.11</Version>
+    </PackageReference>
     <PackageReference Include="Microsoft.NETCore.UniversalWindowsPlatform">
-      <Version>5.4.7</Version>
+      <Version>6.2.14</Version>
     </PackageReference>
     <PackageReference Include="SharpDX">
       <Version>4.2.0</Version>

@@ -1,0 +1,928 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Windows.Storage;
+using Windows.Storage.Streams;
+using TdApi = Telegram.Td.Api;
+
+namespace HololensHermes.Services
+{
+    internal sealed class TelegramConversationController : IDisposable
+    {
+        private enum Mode
+        {
+            ApiId, ApiHash, Authorizing, Password, Chats, Viewing, Compose, Busy,
+            Settings, SettingsChangeConfirm, LogoutConfirm
+        }
+
+        private readonly Action<string> show;
+        private readonly Func<byte[], string, CancellationToken, Task> showImage;
+        private readonly Func<string, Task> speak;
+        private readonly Action stopSpeech;
+        private readonly MediaCaptureService capture;
+        private readonly TelegramApiCredentialsStore credentialsStore = new TelegramApiCredentialsStore();
+        private readonly TelegramDatabaseKeyStore databaseKeyStore = new TelegramDatabaseKeyStore();
+        private readonly StringBuilder input = new StringBuilder();
+        private readonly List<TdApi.Chat> chats = new List<TdApi.Chat>();
+        private readonly SortedDictionary<long, TdApi.Message> messages = new SortedDictionary<long, TdApi.Message>();
+        private readonly Dictionary<Tuple<long, long>, StorageFile> uploads = new Dictionary<Tuple<long, long>, StorageFile>();
+        private readonly TelegramSendTracker sendTracker = new TelegramSendTracker();
+        private TdLibClient client;
+        private TelegramAuthorization authorization;
+        private Mode mode = Mode.ApiId;
+        private int apiId;
+        private long chatId;
+        private string chatTitle;
+        private bool processingAuthorization;
+        private bool sendingMedia;
+        private bool loadingChat;
+        private CancellationTokenSource captureCancellation;
+        private TdApi.MessagePhoto lastPhoto;
+        private long lastPhotoMessageId;
+        private bool showingImage;
+        private bool disposed;
+        private bool updateFailed;
+        private bool telegramReady;
+        private bool loggingOut;
+        private Mode settingsOriginMode;
+        private string settingsOriginInput;
+        private Mode confirmationReturnMode;
+
+        public TelegramConversationController(Action<string> show,
+            Func<byte[], string, CancellationToken, Task> showImage, Func<string, Task> speak, Action stopSpeech,
+            MediaCaptureService capture)
+        {
+            this.show = show ?? throw new ArgumentNullException("show");
+            this.showImage = showImage ?? throw new ArgumentNullException("showImage");
+            this.speak = speak ?? throw new ArgumentNullException("speak");
+            this.stopSpeech = stopSpeech ?? throw new ArgumentNullException("stopSpeech");
+            this.capture = capture ?? throw new ArgumentNullException("capture");
+            try
+            {
+                var credentials = credentialsStore.Load();
+                if (credentials == null) ShowInput();
+                else StartAuthorization(credentials);
+            }
+            catch (Exception ex)
+            {
+                mode = Mode.ApiId;
+                Debug.WriteLine("Saved Telegram app credentials could not be loaded: " + ex.GetType().Name);
+                show("Saved Telegram app credentials could not be loaded (" + ex.GetType().Name + ").\n" +
+                    "Enter your Telegram application API ID from my.telegram.org:");
+            }
+        }
+
+        public void KeyDown(ConversationKey key)
+        {
+            if (disposed) return;
+            if (key == ConversationKey.Settings && CanOpenSettings())
+            {
+                OpenSettings();
+                return;
+            }
+            if (key == ConversationKey.Escape)
+            {
+                stopSpeech();
+                if (captureCancellation != null) captureCancellation.Cancel();
+                if (mode == Mode.Settings)
+                    RestoreSettingsOrigin();
+                else if (mode == Mode.SettingsChangeConfirm)
+                {
+                    mode = Mode.Settings;
+                    ShowSettings();
+                }
+                else if (mode == Mode.LogoutConfirm)
+                {
+                    mode = confirmationReturnMode;
+                    ShowCurrentMode();
+                }
+                else if (mode == Mode.Compose)
+                {
+                    input.Clear();
+                    mode = Mode.Viewing;
+                    ShowConversation();
+                }
+                return;
+            }
+            if (key == ConversationKey.Backspace && IsEditing())
+            {
+                if (input.Length > 0)
+                {
+                    int count = input.Length > 1 && char.IsLowSurrogate(input[input.Length - 1]) &&
+                        char.IsHighSurrogate(input[input.Length - 2]) ? 2 : 1;
+                    input.Remove(input.Length - count, count);
+                }
+                ShowInput();
+            }
+            else if (key == ConversationKey.Enter)
+                AcceptInput();
+            else if (key == ConversationKey.Pair && mode == Mode.Viewing)
+                StartOperation(RefreshChatsAsync, Mode.Chats);
+            else if (key == ConversationKey.Photo && mode == Mode.Viewing)
+                StartOperation(() => CaptureAndSendAsync(false), Mode.Viewing);
+            else if (key == ConversationKey.Voice && mode == Mode.Viewing)
+                StartOperation(() => CaptureAndSendAsync(true), Mode.Viewing);
+            else if (key == ConversationKey.ToggleImage && mode == Mode.Viewing && lastPhoto != null)
+            {
+                if (showingImage) ShowConversation();
+                else StartOperation(() => DisplayPhotoAsync(lastPhoto), Mode.Viewing);
+            }
+            else if (key == ConversationKey.Configure && mode == Mode.Viewing)
+            {
+                mode = Mode.LogoutConfirm;
+                confirmationReturnMode = Mode.Viewing;
+                ShowLogoutConfirmation();
+            }
+            else if (key == ConversationKey.Configure && mode == Mode.LogoutConfirm)
+                ConfirmLogout();
+        }
+
+        public void CharacterReceived(uint code)
+        {
+            if (disposed || !IsEditing() || code < 32 || code > 0x10ffff ||
+                (code >= 0xd800 && code <= 0xdfff)) return;
+            var value = char.ConvertFromUtf32((int)code);
+            if (input.Length + value.Length > TelegramService.MaxTextCharacters) return;
+            input.Append(value);
+            ShowInput();
+        }
+
+        public void Update()
+        {
+            if (disposed || updateFailed || client == null || processingAuthorization || sendingMedia || loadingChat) return;
+            try
+            {
+                TdApi.BaseObject update;
+                while (client.TryReadUpdate(out update))
+                {
+                    var auth = update as TdApi.UpdateAuthorizationState;
+                    if (auth != null)
+                    {
+                        ApplyAuthorization(auth.AuthorizationState);
+                        return;
+                    }
+                    var message = update as TdApi.UpdateNewMessage;
+                    if (message != null)
+                    {
+                        AddMessage(message.Message, true);
+                        continue;
+                    }
+                    var edited = update as TdApi.UpdateMessageContent;
+                    if (edited != null)
+                    {
+                        TdApi.Message existing;
+                        if (messages.TryGetValue(edited.MessageId, out existing))
+                        {
+                            existing.Content = edited.NewContent;
+                            if (existing.Id == lastPhotoMessageId && !(existing.Content is TdApi.MessagePhoto))
+                            {
+                                lastPhoto = null;
+                                lastPhotoMessageId = 0;
+                            }
+                            AddMessage(existing, false);
+                        }
+                        continue;
+                    }
+                    var sent = update as TdApi.UpdateMessageSendSucceeded;
+                    if (sent != null)
+                    {
+                        CleanupUpload(sent.Message.ChatId, sent.OldMessageId);
+                        if (sent.Message.ChatId != chatId) continue;
+                        sendTracker.MarkResolved(sent.OldMessageId);
+                        messages.Remove(sent.OldMessageId);
+                        AddMessage(sent.Message, false);
+                        continue;
+                    }
+                    var failed = update as TdApi.UpdateMessageSendFailed;
+                    if (failed != null)
+                    {
+                        CleanupUpload(failed.Message.ChatId, failed.OldMessageId);
+                        if (failed.Message.ChatId != chatId) continue;
+                        sendTracker.MarkResolved(failed.OldMessageId);
+                        messages.Remove(failed.OldMessageId);
+                        if (mode == Mode.Viewing)
+                            show("Message failed (Telegram error " + failed.Error.Code + "). Press F5 for chats.");
+                    }
+                }
+            }
+            catch (TdLibUpdateOverflowException)
+            {
+                RecoverUpdates();
+            }
+            catch (Exception ex)
+            {
+                updateFailed = true;
+                mode = Mode.Busy;
+                ReportError("Telegram update loop failed; restart the app", ex);
+            }
+        }
+
+        private async void RecoverUpdates()
+        {
+            processingAuthorization = true;
+            mode = Mode.Authorizing;
+            show("Telegram updates were lost; refreshing the session and chat list.");
+            try
+            {
+                var state = (TdApi.AuthorizationState)await client.SendAsync(new TdApi.GetAuthorizationState());
+                if (!disposed)
+                {
+                    processingAuthorization = false;
+                    ApplyAuthorization(state);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!disposed)
+                {
+                    updateFailed = true;
+                    mode = Mode.Busy;
+                    ReportError("Telegram could not refresh; restart the app", ex);
+                }
+                processingAuthorization = false;
+            }
+        }
+
+        internal ConversationGestureAction AvailableGestureActions
+        {
+            get
+            {
+                if (disposed) return ConversationGestureAction.None;
+                var actions = ConversationGestureAction.NextPage;
+                if (CanOpenSettings()) actions |= ConversationGestureAction.Settings;
+                if (mode == Mode.Viewing)
+                    actions |= ConversationGestureAction.Pair | ConversationGestureAction.Photo |
+                        ConversationGestureAction.Voice |
+                        (lastPhoto != null ? ConversationGestureAction.Image : ConversationGestureAction.None);
+                else if (captureCancellation != null)
+                    actions |= ConversationGestureAction.Cancel;
+                return actions;
+            }
+        }
+
+        internal void ActivateGesture(ConversationGestureAction action)
+        {
+            if ((AvailableGestureActions & action) == 0) return;
+            if (action == ConversationGestureAction.Settings) KeyDown(ConversationKey.Settings);
+            else if (action == ConversationGestureAction.Pair) KeyDown(ConversationKey.Pair);
+            else if (action == ConversationGestureAction.Photo) KeyDown(ConversationKey.Photo);
+            else if (action == ConversationGestureAction.Voice) KeyDown(ConversationKey.Voice);
+            else if (action == ConversationGestureAction.Image) KeyDown(ConversationKey.ToggleImage);
+            else if (action == ConversationGestureAction.Cancel) KeyDown(ConversationKey.Escape);
+        }
+
+        private bool IsEditing()
+        {
+            return mode == Mode.ApiId || mode == Mode.ApiHash || mode == Mode.Password ||
+                mode == Mode.Chats || mode == Mode.Compose || mode == Mode.Settings;
+        }
+
+        private bool CanOpenSettings()
+        {
+            return !disposed && !processingAuthorization &&
+                mode != Mode.Busy && mode != Mode.Settings &&
+                mode != Mode.SettingsChangeConfirm && mode != Mode.LogoutConfirm;
+        }
+
+        private void OpenSettings()
+        {
+            settingsOriginMode = mode;
+            settingsOriginInput = input.ToString();
+            input.Clear();
+            mode = Mode.Settings;
+            ShowSettings();
+        }
+
+        private void RestoreSettingsOrigin()
+        {
+            mode = settingsOriginMode;
+            input.Clear();
+            if (!string.IsNullOrEmpty(settingsOriginInput)) input.Append(settingsOriginInput);
+            settingsOriginInput = null;
+            ShowCurrentMode();
+        }
+
+        private void ShowCurrentMode()
+        {
+            switch (mode)
+            {
+                case Mode.Viewing: ShowConversation(); break;
+                case Mode.Settings: ShowSettings(); break;
+                case Mode.SettingsChangeConfirm:
+                    show("Changing the API ID/hash closes the current Telegram client. Your local session data is kept.\nPress Enter to continue or Escape to cancel.");
+                    break;
+                case Mode.LogoutConfirm: ShowLogoutConfirmation(); break;
+                case Mode.Authorizing: show("Connecting to Telegram..."); break;
+                case Mode.Busy: show("Telegram is working..."); break;
+                default: ShowInput(); break;
+            }
+        }
+
+        private void ShowSettings()
+        {
+            show("Telegram settings\n1. Change Telegram app ID and hash\n2. Log out from Telegram\nType 1 or 2 and press Enter. Escape cancels.");
+        }
+
+        private void ShowLogoutConfirmation()
+        {
+            show("Log out of Telegram and remove the saved API ID/hash and local TDLib session?\nPress Enter or F1 to confirm, or Escape to cancel.");
+        }
+
+        private void ConfirmLogout()
+        {
+            StartOperation(LogoutAsync, confirmationReturnMode);
+        }
+
+        private async Task ChangeCredentialsAsync()
+        {
+            show("Closing the Telegram client...");
+            await CloseClientAsync();
+            ResetTelegramSessionState();
+            apiId = 0;
+            input.Clear();
+            mode = Mode.ApiId;
+            ShowInput();
+        }
+
+        private async Task CloseClientAsync()
+        {
+            var closingClient = client;
+            if (closingClient == null) return;
+
+            processingAuthorization = true;
+            try
+            {
+                await closingClient.CloseAsync();
+                if (ReferenceEquals(client, closingClient))
+                {
+                    client = null;
+                    authorization = null;
+                    telegramReady = false;
+                }
+            }
+            finally
+            {
+                processingAuthorization = false;
+            }
+        }
+
+        private void StartAuthorization(TelegramApiCredentials credentials)
+        {
+            TdLibClient newClient = null;
+            try
+            {
+                newClient = new TdLibClient();
+                var newAuthorization = new TelegramAuthorization(
+                    newClient, databaseKeyStore, credentials.ApiId, credentials.ApiHash);
+                client = newClient;
+                authorization = newAuthorization;
+                telegramReady = false;
+                mode = Mode.Authorizing;
+                show("Connecting to Telegram...");
+            }
+            catch (Exception ex)
+            {
+                if (newClient != null) newClient.Dispose();
+                mode = Mode.ApiId;
+                ReportError("Telegram could not start", ex);
+            }
+        }
+
+        private async Task LogoutAsync()
+        {
+            loggingOut = true;
+            try
+            {
+                var activeClient = client;
+                if (activeClient != null)
+                {
+                    show("Signing out of Telegram...");
+                    if (telegramReady)
+                        await activeClient.SendAsync(new TdApi.LogOut());
+                    await CloseClientAsync();
+                }
+                await CompleteLogoutAsync();
+            }
+            catch
+            {
+                loggingOut = false;
+                throw;
+            }
+        }
+
+        private async Task CompleteLogoutAsync()
+        {
+            loggingOut = false;
+            var closedClient = client;
+            client = null;
+            authorization = null;
+            telegramReady = false;
+            ResetTelegramSessionState();
+
+            var errors = new List<Exception>();
+            if (closedClient != null)
+            {
+                try { closedClient.Dispose(); }
+                catch (Exception ex) { errors.Add(ex); }
+            }
+            foreach (var upload in uploads.ToList())
+            {
+                try
+                {
+                    await upload.Value.DeleteAsync();
+                    uploads.Remove(upload.Key);
+                }
+                catch (Exception ex) { errors.Add(ex); }
+            }
+            try { credentialsStore.Clear(); }
+            catch (Exception ex) { errors.Add(ex); }
+            try { await databaseKeyStore.ClearAsync(); }
+            catch (Exception ex) { errors.Add(ex); }
+
+            if (errors.Count != 0)
+            {
+                mode = Mode.LogoutConfirm;
+                ReportError("Telegram signed out, but saved credentials or local session data could not be fully removed",
+                    errors.Count == 1 ? errors[0] : new AggregateException(errors));
+                return;
+            }
+
+            apiId = 0;
+            input.Clear();
+            mode = Mode.ApiId;
+            show("Signed out. Saved Telegram app credentials and local session data were removed.\n" +
+                "Enter a new Telegram application API ID to continue.");
+        }
+
+        private void ResetTelegramSessionState()
+        {
+            chats.Clear();
+            messages.Clear();
+            sendTracker.Clear();
+            chatId = 0;
+            chatTitle = null;
+            lastPhoto = null;
+            lastPhotoMessageId = 0;
+            showingImage = false;
+        }
+
+        private void AcceptInput()
+        {
+            if (mode == Mode.ApiId)
+            {
+                int parsed;
+                if (!int.TryParse(input.ToString(), out parsed) || parsed <= 0)
+                {
+                    show("Enter your positive Telegram API ID.");
+                    return;
+                }
+                apiId = parsed;
+                input.Clear();
+                mode = Mode.ApiHash;
+                ShowInput();
+            }
+            else if (mode == Mode.ApiHash)
+            {
+                string hash = input.ToString().Trim();
+                input.Clear();
+                TelegramApiCredentials credentials;
+                try
+                {
+                    credentials = TelegramApiCredentials.Create(
+                        apiId.ToString(System.Globalization.CultureInfo.InvariantCulture), hash);
+                }
+                catch (ArgumentException ex)
+                {
+                    mode = Mode.ApiHash;
+                    show(ex.Message + "\nEnter your Telegram API hash:");
+                    return;
+                }
+
+                try
+                {
+                    credentialsStore.Save(credentials);
+                }
+                catch (Exception ex)
+                {
+                    mode = Mode.ApiId;
+                    apiId = 0;
+                    ReportError("Telegram app credentials could not be saved", ex);
+                    return;
+                }
+                StartAuthorization(credentials);
+            }
+            else if (mode == Mode.Settings)
+            {
+                string selection = input.ToString().Trim();
+                input.Clear();
+                if (selection == "1")
+                {
+                    mode = Mode.SettingsChangeConfirm;
+                    show("Changing the API ID/hash closes the current Telegram client. Your local session data is kept.\nPress Enter to continue or Escape to cancel.");
+                }
+                else if (selection == "2")
+                {
+                    confirmationReturnMode = Mode.Settings;
+                    mode = Mode.LogoutConfirm;
+                    ShowLogoutConfirmation();
+                }
+                else
+                    ShowSettings();
+            }
+            else if (mode == Mode.SettingsChangeConfirm)
+                StartOperation(ChangeCredentialsAsync, Mode.SettingsChangeConfirm);
+            else if (mode == Mode.LogoutConfirm)
+                ConfirmLogout();
+            else if (mode == Mode.Password)
+            {
+                string password = input.ToString();
+                input.Clear();
+                if (string.IsNullOrEmpty(password)) { ShowInput(); return; }
+                StartOperation(async () =>
+                {
+                    processingAuthorization = true;
+                    try
+                    {
+                        await authorization.SubmitPasswordAsync(password);
+                        if (!disposed) { mode = Mode.Authorizing; show("Checking Telegram password..."); }
+                    }
+                    finally { processingAuthorization = false; }
+                }, Mode.Password);
+            }
+            else if (mode == Mode.Chats)
+            {
+                string selection = input.ToString().Trim();
+                input.Clear();
+                int index;
+                if (int.TryParse(selection, out index) && index >= 1 && index <= chats.Count)
+                    StartOperation(() => OpenChatAsync(chats[index - 1]), Mode.Chats);
+                else if (selection.StartsWith("@", StringComparison.Ordinal) && selection.Length > 1)
+                    StartOperation(async () =>
+                    {
+                        var chat = (TdApi.Chat)await client.SendAsync(new TdApi.SearchPublicChat(selection.Substring(1)));
+                        await OpenChatAsync(chat);
+                    }, Mode.Chats);
+                else
+                    ShowInput();
+            }
+            else if (mode == Mode.Viewing)
+            {
+                input.Clear();
+                mode = Mode.Compose;
+                ShowInput();
+            }
+            else if (mode == Mode.Compose)
+            {
+                var text = input.ToString();
+                if (string.IsNullOrWhiteSpace(text)) { ShowInput(); return; }
+                input.Clear();
+                StartOperation(async () =>
+                {
+                    var sent = (TdApi.Message)await client.SendAsync(new TdApi.SendMessage
+                    {
+                        ChatId = chatId,
+                        InputMessageContent = new TdApi.InputMessageText
+                        {
+                            Text = new TdApi.FormattedText { Text = text, Entities = new TdApi.TextEntity[0] }
+                        }
+                    });
+                    if (disposed) return;
+                    mode = Mode.Viewing;
+                    AddMessage(sent, false);
+                    ShowConversation();
+                }, Mode.Viewing);
+            }
+        }
+
+        private async void ApplyAuthorization(TdApi.AuthorizationState state)
+        {
+            processingAuthorization = true;
+            try
+            {
+                var result = await authorization.ApplyAsync(state);
+                if (disposed) return;
+                if (result.Stage == TelegramAuthorizationStage.WaitingForQrScan)
+                {
+                    mode = Mode.Authorizing;
+                    show("Scan this QR code from Telegram Settings > Devices > Link Desktop Device.");
+                    var image = await TelegramQrCode.EncodeAsync(result.QrLink);
+                    if (!disposed) await showImage(image,
+                        "Scan using Telegram:\nSettings > Devices > Link Desktop Device", CancellationToken.None);
+                }
+                else if (result.Stage == TelegramAuthorizationStage.WaitingForPassword)
+                {
+                    input.Clear();
+                    mode = Mode.Password;
+                    ShowInput();
+                }
+                else if (result.Stage == TelegramAuthorizationStage.Ready)
+                {
+                    telegramReady = true;
+                    await RefreshChatsAsync();
+                }
+                else if (result.Stage == TelegramAuthorizationStage.Unsupported)
+                    show("Telegram requires an unsupported authentication step. Check your account in Telegram.");
+                else if (result.Stage == TelegramAuthorizationStage.Closed)
+                {
+                    telegramReady = false;
+                    if (!loggingOut)
+                        show("Telegram session closed. Restart the app to connect again.");
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!disposed) ReportError("Telegram authorization failed; restart the app", ex);
+            }
+            finally { processingAuthorization = false; }
+        }
+
+        private async Task RefreshChatsAsync()
+        {
+            mode = Mode.Busy;
+            show("Loading Telegram chats...");
+            try
+            {
+                await client.SendAsync(new TdApi.LoadChats(new TdApi.ChatListMain(), 30));
+            }
+            catch (TdLibException ex) when (ex.Code == 404) { }
+            var result = (TdApi.Chats)await client.SendAsync(new TdApi.GetChats(new TdApi.ChatListMain(), 30));
+            var loaded = new List<TdApi.Chat>();
+            foreach (var id in result.ChatIds)
+                loaded.Add((TdApi.Chat)await client.SendAsync(new TdApi.GetChat(id)));
+            if (disposed) return;
+            chats.Clear();
+            chats.AddRange(loaded);
+            chatId = 0;
+            client.SelectChat(0);
+            messages.Clear();
+            sendTracker.Clear();
+            lastPhoto = null;
+            lastPhotoMessageId = 0;
+            mode = Mode.Chats;
+            ShowInput();
+        }
+
+        private async Task OpenChatAsync(TdApi.Chat chat)
+        {
+            chatId = chat.Id;
+            chatTitle = chat.Title;
+            client.SelectChat(chatId);
+            messages.Clear();
+            sendTracker.Clear();
+            lastPhoto = null;
+            lastPhotoMessageId = 0;
+            TdApi.Messages history;
+            loadingChat = true;
+            try
+            {
+                history = (TdApi.Messages)await client.SendAsync(new TdApi.GetChatHistory(chatId, 0, 0, 30, false));
+            }
+            catch
+            {
+                chatId = 0;
+                client.SelectChat(0);
+                throw;
+            }
+            finally { loadingChat = false; }
+            if (disposed) return;
+            foreach (var message in history.MessagesValue)
+                if (message != null) AddMessage(message, false);
+            mode = Mode.Viewing;
+            ShowConversation();
+        }
+
+        private void AddMessage(TdApi.Message message, bool speakIncoming)
+        {
+            if (message == null || message.ChatId != chatId) return;
+            if (message.SendingState != null && sendTracker.IsResolved(message.Id)) return;
+            bool isNew = !messages.ContainsKey(message.Id);
+            messages[message.Id] = message;
+            while (messages.Count > 50) messages.Remove(OrderedMessages().First().Id);
+            if (mode == Mode.Viewing) ShowConversation();
+            var text = message.Content as TdApi.MessageText;
+            var photo = message.Content as TdApi.MessagePhoto;
+            if (photo != null && !message.IsOutgoing && message.Id >= lastPhotoMessageId)
+            {
+                lastPhoto = photo;
+                lastPhotoMessageId = message.Id;
+                if (isNew && speakIncoming && mode == Mode.Viewing)
+                    StartOperation(() => DisplayPhotoAsync(photo), Mode.Viewing);
+            }
+            if (isNew && speakIncoming && !message.IsOutgoing && text != null &&
+                text.Text != null && !string.IsNullOrWhiteSpace(text.Text.Text))
+                SpeakMessage(text.Text.Text);
+        }
+
+        private async void SpeakMessage(string text)
+        {
+            try { await speak(text); }
+            catch (Exception ex) { if (!disposed) ReportError("Speech unavailable", ex); }
+        }
+
+        private void ShowConversation()
+        {
+            showingImage = false;
+            var text = new StringBuilder(chatTitle ?? "Telegram");
+            text.Append("\nEnter: message  F3: photo  F4: voice  F5: chats  F1: sign out");
+            text.Append("\nUse Settings to change the app ID/hash or log out.");
+            if (lastPhoto != null) text.Append("  F2: image");
+            text.Append("\n\n");
+            foreach (var message in OrderedMessages().Skip(Math.Max(0, messages.Count - 12)))
+            {
+                var content = message.Content as TdApi.MessageText;
+                text.Append(message.IsOutgoing ? "You: " : "Telegram: ");
+                var photo = message.Content as TdApi.MessagePhoto;
+                text.Append(content != null && content.Text != null ? content.Text.Text :
+                    photo != null && photo.Caption != null && !string.IsNullOrEmpty(photo.Caption.Text)
+                        ? "[photo] " + photo.Caption.Text : "[media]");
+                if (message.SendingState != null) text.Append(" (sending)");
+                text.Append('\n');
+            }
+            show(text.ToString());
+        }
+
+        private IOrderedEnumerable<TdApi.Message> OrderedMessages()
+        {
+            return messages.Values.OrderBy(message => message.Date)
+                .ThenBy(message => message.SendingState == null ? 0 : 1)
+                .ThenBy(message => message.Id);
+        }
+
+        private void ShowInput()
+        {
+            switch (mode)
+            {
+                case Mode.ApiId:
+                    show("Enter your Telegram application API ID from my.telegram.org:\n" + input);
+                    break;
+                case Mode.ApiHash:
+                    show("Enter your Telegram API hash:\n" + new string('*', input.Length));
+                    break;
+                case Mode.Password:
+                    show("Enter your Telegram two-step verification password:\n" + new string('*', input.Length));
+                    break;
+                case Mode.Compose:
+                    show("Message (Enter to send, Escape to cancel):\n" + input);
+                    break;
+                case Mode.Chats:
+                    var text = new StringBuilder("Select a chat number or enter @bot_username:\n");
+                    for (int i = 0; i < chats.Count; i++)
+                        text.Append(i + 1).Append(". ").Append(chats[i].Title).Append('\n');
+                    text.Append("\nSelection: ").Append(input);
+                    show(text.ToString());
+                    break;
+            }
+        }
+
+        private async void StartOperation(Func<Task> operation, Mode failureMode)
+        {
+            mode = Mode.Busy;
+            try { await operation(); }
+            catch (Exception ex)
+            {
+                if (!disposed)
+                {
+                    mode = failureMode;
+                    if (ex is OperationCanceledException) show("Capture cancelled.");
+                    else ReportError("Telegram operation failed", ex);
+                }
+            }
+        }
+
+        private async Task CaptureAndSendAsync(bool voice)
+        {
+            show(voice ? "Recording a 30-second voice note. Escape cancels." : "Capturing photo. Escape cancels.");
+            byte[] data;
+            using (var cancellation = new CancellationTokenSource())
+            {
+                captureCancellation = cancellation;
+                try
+                {
+                    data = voice
+                        ? await capture.RecordTelegramVoiceAsync(TimeSpan.FromSeconds(30), cancellation.Token)
+                        : await capture.CapturePhotoAsync(cancellation.Token);
+                    cancellation.Token.ThrowIfCancellationRequested();
+                }
+                finally { captureCancellation = null; }
+            }
+            if (disposed) return;
+            var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(
+                "telegram-" + Guid.NewGuid().ToString("N") + (voice ? ".ogg" : ".jpg"),
+                CreationCollisionOption.FailIfExists);
+            bool requestStarted = false;
+            try
+            {
+                await FileIO.WriteBytesAsync(file, data);
+                if (disposed) { await file.DeleteAsync(); return; }
+                var local = new TdApi.InputFileLocal(file.Path);
+                TdApi.InputMessageContent content = voice
+                    ? (TdApi.InputMessageContent)new TdApi.InputMessageVoiceNote
+                    {
+                        VoiceNote = new TdApi.InputVoiceNote(local, 30, new byte[0])
+                    }
+                    : new TdApi.InputMessagePhoto
+                    {
+                        Photo = new TdApi.InputPhoto { Photo = local, AddedStickerFileIds = new int[0] }
+                    };
+                show("Sending to Telegram...");
+                sendingMedia = true;
+                requestStarted = true;
+                var message = (TdApi.Message)await client.SendAsync(new TdApi.SendMessage
+                {
+                    ChatId = chatId,
+                    InputMessageContent = content
+                });
+                if (disposed) return;
+                if (message.SendingState == null) await file.DeleteAsync();
+                else uploads[Tuple.Create(message.ChatId, message.Id)] = file;
+                mode = Mode.Viewing;
+                AddMessage(message, false);
+                ShowConversation();
+            }
+            catch (Exception ex)
+            {
+                if (!requestStarted || ex is TdLibException)
+                    await file.DeleteAsync();
+                throw;
+            }
+            finally { sendingMedia = false; }
+        }
+
+        private async void CleanupUpload(long messageChatId, long messageId)
+        {
+            StorageFile file;
+            var key = Tuple.Create(messageChatId, messageId);
+            if (!uploads.TryGetValue(key, out file)) return;
+            uploads.Remove(key);
+            try { await file.DeleteAsync(); }
+            catch (Exception ex)
+            {
+                if (!disposed) ReportError("The temporary Telegram media file could not be deleted", ex);
+            }
+        }
+
+        private async Task DisplayPhotoAsync(TdApi.MessagePhoto photo)
+        {
+            if (photo.Photo == null || photo.Photo.Sizes == null)
+                throw new InvalidOperationException("The Telegram photo has no available sizes.");
+            var size = photo.Photo.Sizes.Where(s => s != null && s.Photo != null &&
+                s.Width > 0 && s.Height > 0 && s.Width <= 2048 && s.Height <= 2048 &&
+                s.Photo.Size <= TelegramService.MaxReplyImageBytes &&
+                s.Photo.ExpectedSize <= TelegramService.MaxReplyImageBytes)
+                .OrderByDescending(s => (long)s.Width * s.Height).FirstOrDefault();
+            if (size == null) throw new InvalidOperationException("The Telegram photo exceeds the display limits.");
+            var downloaded = (TdApi.File)await client.SendAsync(new TdApi.DownloadFile(
+                size.Photo.Id, 1, 0, TelegramService.MaxReplyImageBytes + 1, true));
+            if (downloaded.Local == null || !downloaded.Local.IsDownloadingCompleted ||
+                string.IsNullOrEmpty(downloaded.Local.Path))
+                throw new InvalidOperationException("The Telegram photo did not finish downloading within the size limit.");
+            var file = await StorageFile.GetFileFromPathAsync(downloaded.Local.Path);
+            byte[] bytes;
+            using (var stream = await file.OpenReadAsync())
+            {
+                if (stream.Size == 0 || stream.Size > TelegramService.MaxReplyImageBytes)
+                    throw new InvalidOperationException("The Telegram photo exceeds the size limit.");
+                bytes = new byte[(int)stream.Size];
+                using (var reader = new DataReader(stream.GetInputStreamAt(0)))
+                {
+                    if (await reader.LoadAsync((uint)bytes.Length) != bytes.Length)
+                        throw new InvalidOperationException("The Telegram photo could not be read.");
+                    reader.ReadBytes(bytes);
+                }
+            }
+            if (disposed) return;
+            await showImage(bytes, null, CancellationToken.None);
+            if (!disposed) { mode = Mode.Viewing; showingImage = true; }
+        }
+
+        private void ReportError(string message, Exception ex)
+        {
+            Debug.WriteLine(message + ": " + ex.GetType().Name);
+            var telegramError = ex as TdLibException;
+            show(message + (telegramError == null ? " (" + ex.GetType().Name + ")." : " (code " + telegramError.Code + ").") +
+                (ex is TimeoutException ? " The request may still have been processed." : ""));
+        }
+
+        public void Cancel()
+        {
+            stopSpeech();
+            if (captureCancellation != null) captureCancellation.Cancel();
+        }
+
+        public void Dispose()
+        {
+            Cancel();
+            disposed = true;
+            input.Clear();
+            messages.Clear();
+            chats.Clear();
+            sendTracker.Clear();
+            stopSpeech();
+            if (client != null) client.Dispose();
+        }
+    }
+}

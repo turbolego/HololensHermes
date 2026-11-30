@@ -10,11 +10,15 @@ agent interface.
 
 The repository contains a Direct3D holographic rendering scaffold and
 platform-neutral venue-selection, calibration, and accessible-guidance logic.
-An experimental conversation flow targets a provisional relay
-contract. The included relay can forward turns to a separately configured,
-compatible Hermes agent; no such agent is included, and the flow has not been
-verified on HoloLens hardware. See [AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md)
-for the remaining work and acceptance criteria.
+The intended chat architecture is a direct Telegram user client using TDLib:
+the user signs in to their existing account and communicates with their
+existing Hermes bot through Telegram, without a Hermes gateway or relay.
+An **experimental** TDLib client implements QR login, chat selection,
+text, photos, voice notes, and speech presentation. Debug and .NET Native
+Release x86 packages build, but the client has not been tested with a
+Telegram account or on HoloLens. The default app uses TDLib directly; the
+earlier relay prototype remains available only as an explicit legacy build. See
+[AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md) for limitations.
 
 ---
 
@@ -43,13 +47,35 @@ The repository includes:
   and accessible guidance logic.
 - A provisional relay client and experimental text, photo, voice, response
   panel, and speech flow, pending a compatible relay and hardware verification.
+- A direct Telegram client using TDLib, pending account, device, and
+  distribution validation.
 - Cross-platform navigation and conversation tests using fake adapters.
 
 The app does not yet load a floor plan or route. The single-device relay
 prototype requires a compatible external agent for conversation and image
 retrieval; without one, those endpoints return 503.
 
-### Experimental conversation controls
+### Experimental TDLib controls
+
+Build TDLib as described below. A Bluetooth keyboard is
+required. Enter your Telegram API ID and hash on first use; the hash and
+any two-step password are masked. The app keeps the API ID/hash in Windows
+PasswordVault for later launches. Use the **Settings** button to replace them
+or log out. Logging out removes the saved app credentials and local TDLib
+session. Scan the displayed QR with Telegram on an already signed-in device,
+then select a listed chat number or enter the existing bot's `@username`.
+Select the intended chat carefully: this signs in to your actual Telegram
+account.
+
+Press **Enter** to compose and send, **F3** for a photo, **F4** for a
+30-second voice note, **F5** for chats, **F2** to toggle the latest received
+photo, and **F1** twice to sign out. **Escape** cancels capture or composition
+and stops speech; a submitted message cannot be reliably cancelled. Left/right
+arrows page the panel. Photo, Voice, Chats, Image/Text, Next, and Settings are also
+available through gaze and air tap. Incoming text is spoken automatically.
+Keep QR links private and do not enter credentials into the relay build.
+
+### Legacy relay controls
 
 With a Bluetooth keyboard, press **F1** and enter an HTTPS relay base address
 and device bearer token. The token is masked and retained in memory only for
@@ -87,7 +113,7 @@ The pairing link is kept only in memory.
 | **Spatial mapping** | Spatial-mapping service and renderer components exist; an in-app mesh toggle is not connected. |
 | **Targets** | Route validation, guidance logic, and an anchor renderer exist; Hermes goal resolution and route loading are not connected. |
 | **Compass** | `CompassService` reads heading for renderer transforms; the running app has no loaded floor plan to rotate. |
-| **Telegram** | `TelegramService` uses a provisional authenticated relay protocol. The single-device relay pairs a Telegram chat and forwards turns to a separately configured agent; it does not route Telegram conversation updates. |
+| **Telegram** | The default TDLib client talks directly to Telegram as the signed-in user. The optional legacy relay build does not route Telegram conversation updates. |
 | **Hermes** | `HermesApiService` contains prototype goal/floor-plan/feedback calls, but is not connected to the running interaction flow and has no agreed conversational-agent contract yet. |
 
 No external render engine — all rendering is custom Direct3D 11 with SharpDX (forked from the HololensSatelliteViewer holographic pipeline).
@@ -102,7 +128,7 @@ HololensHermes/
 │   ├── dotnet.yml              # CI compile check (Debug + Release)
 │   ├── dotnet-desktop.yml      # Signed .appxupload artifact on push
 │   └── store-submission.yml    # Full Store pipeline: build, WACK, package, submit
-├── Assets/                     # PNG logos/splash at required sizes
+├── Assets/                     # Hermes Agent branding and UWP logos/splash
 ├── Common/
 │   └── DeviceResources.cs      # Direct3D device management
 ├── Content/
@@ -116,7 +142,10 @@ HololensHermes/
 │   └── FloorPlan.cs            # Floor plan metadata (image URI, size in meters, north rotation)
 ├── Services/
 │   ├── HermesApiService.cs     # HTTPS client to Hermes backend (goal, floor-plan, feedback)
-│   ├── TelegramService.cs      # Provisional authenticated relay client
+│   ├── TelegramService.cs      # Optional legacy relay client
+│   ├── TdLibClient.cs          # Direct Telegram authorization and messaging
+│   ├── TelegramConversationController.cs # TDLib conversation UI and actions
+│   ├── TelegramApiCredentialsStore.cs # API credentials in Windows PasswordVault
 │   ├── ConversationSession.cs  # Single-turn state and cancellation coordination
 │   ├── ConversationController.cs # Keyboard interaction and response presentation
 │   ├── MediaCaptureService.cs  # Photo and voice capture adapter
@@ -141,6 +170,10 @@ HololensHermes/
 
 ---
 
+The app and Store artwork is derived from the Hermes Agent logo by NousResearch.
+Its MIT license and attribution are included in `Assets/HermesAgentLogo-LICENSE.txt`
+and packaged with the app.
+
 ## Prerequisites
 
 | Requirement | Version / Notes |
@@ -150,8 +183,9 @@ HololensHermes/
 | Windows 10 SDK | **10.0.19041.0** (included in UWP workload) |
 | HoloLens 1 | Developer Mode enabled |
 | Cable | Micro-USB to USB-A |
-| Hermes relay | The included relay needs a compatible external agent before conversation can work |
-| Telegram bot | Must be operated and paired by the future trusted relay; no bot token should be entered on the device |
+| Telegram API registration | Required for the TDLib client; obtain an application-specific API ID and hash at [my.telegram.org](https://my.telegram.org) |
+| Hermes relay | Required only by the optional legacy build, together with a compatible external agent; not used by the TDLib client |
+| Telegram bot | An existing Hermes bot conversation is needed for the TDLib client; never enter a bot token on the headset |
 
 ---
 
@@ -160,9 +194,10 @@ HololensHermes/
 Use MSBuild from Visual Studio 2022. The cross-platform `dotnet build` CLI
 cannot resolve Windows XAML targets.
 
-The separate .NET 8 pairing relay builds with
-`dotnet build Relay\HololensHermes.Relay.csproj`. Its configuration and safety
-limitations are described below.
+First prepare the pinned native TDLib dependency as described in
+[AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md). Its default output
+location is `.tdlib-build\lib\x86`.
+Override `TdLibDirectory` if building TDLib elsewhere.
 
 ```powershell
 $msbuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"
@@ -172,6 +207,7 @@ $msbuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Curr
 
 ```powershell
 & $msbuild HololensHermes.csproj `
+    /restore `
     /p:Configuration=Debug `
     /p:Platform=x86 `
     /p:AppxPackageSigningEnabled=false `
@@ -179,10 +215,17 @@ $msbuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Curr
     /v:minimal
 ```
 
-### Release build — signed .appxupload (Store-ready)
+To build the legacy relay client instead, pass `/p:EnableTdLib=false`.
+Keep separate intermediate/output directories when switching variants.
+
+### Release build — package
+
+Release builds with .NET Native. Successful compilation does not establish
+HoloLens compatibility, Store readiness, or Telegram terms compliance.
 
 ```powershell
 & $msbuild HololensHermes.csproj `
+    /restore `
     /t:Publish `
     /p:Configuration=Release `
     /p:Platform=x86 `
@@ -195,7 +238,8 @@ $msbuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Curr
     /v:minimal
 ```
 
-Output lands in `AppPackages\HololensHermes_1.0.0.0_x86_Test\`.
+Check `AppPackages` for the generated package and dependencies; packaging
+formats and output paths vary with the installed Windows SDK.
 
 ---
 
@@ -268,23 +312,15 @@ $wadc = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin"
         else { [version]'0.0' }
     } | Select-Object -Last 1).FullName
 
-# Install the .appx + dependencies
-$pkg = "AppPackages\HololensHermes_1.0.0.0_x86_Test"
-& $wadc install `
-    -f  "$pkg\HololensHermes_1.0.0.0_x86.appx" `
-    -ip 127.0.0.1 `
-    -d  "$pkg\Dependencies\x86\Microsoft.NET.Native.Framework.1.3.appx" `
-    -d  "$pkg\Dependencies\x86\Microsoft.NET.Native.Runtime.1.4.appx" `
-    -d  "$pkg\Dependencies\x86\Microsoft.VCLibs.x86.14.00.appx"
+# Inspect AppPackages for the signed package and its generated dependencies.
+# Supply their actual paths to WinAppDeployCmd or use Device Portal.
 ```
 
-First-time pairing: the HoloLens shows a 6-digit PIN — add `-pin 123456`.
+First-time pairing may require a six-digit PIN. Deployment of the TDLib
+package has not yet been verified on a HoloLens.
 
-### Quick re-deploy
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\deploy.ps1
-```
+The legacy `deploy.ps1` targets older package dependency versions and may
+uninstall the existing app. It has not been validated for the TDLib build.
 
 ---
 
@@ -296,7 +332,7 @@ Three GitHub Actions workflows run on `windows-2022` runners.
 |----------|---------|----------|
 | `dotnet.yml` | Push / PR to `main` | Compile check (Debug + Release) |
 | `dotnet-desktop.yml` | Push to `main` | Signed `.appxupload` artifact |
-| `store-submission.yml` | Tag `v*.*.*` | `.appxupload` + WACK + optional Store publish |
+| `store-submission.yml` | Manual dispatch | `.appxupload` + WACK + optional Store publish |
 
 ### `dotnet.yml` — compile check
 
@@ -310,7 +346,7 @@ produces a downloadable artifact, then removes the cert.
 
 ### `store-submission.yml` — Store pipeline
 
-Triggered by a `v*.*.*` git tag. Same build as above plus:
+Manually dispatched. Same build as above plus:
 
 1. Windows App Certification Kit (WACK) validation
 2. Submission to Partner Center via `microsoft-store-apppublisher` action
@@ -321,13 +357,10 @@ Triggered by a `v*.*.*` git tag. Same build as above plus:
 
 ## Privacy Policy
 
-This prototype requests a coarse Windows location estimate at startup and
-stores it in memory; the running app does not currently send it to Hermes.
-The experimental conversation flow can send text, photos, and voice to an
-HTTPS relay selected by the user. The relay client accepts a device bearer token
-in memory and has no bot-token storage; credentials stored by older prototype
-versions are not automatically removed. See the [privacy policy](./privacy/index.html) for the current
-behavior and the [agent interface plan](./AGENT_INTERFACE_PLAN.md) for the
-privacy work required before adding media transmission.
+The experimental client sends selected messages and media through Telegram
+and stores a TDLib session and cached data locally. The TDLib database key is
+kept in Windows PasswordVault. See the [privacy policy](./privacy/index.html)
+and [agent interface plan](./AGENT_INTERFACE_PLAN.md) for details and
+remaining privacy and distribution work.
 
 Published policy: https://turbolego.github.io/HololensHermes/privacy/
