@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <PackageReference Include="Concentus.Oggfile" Version="1.0.7" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -31,6 +32,8 @@
     <Compile Include="../../Services/TelegramVoiceEncoder.cs" Link="Services/TelegramVoiceEncoder.cs" />
     <Compile Include="../../Services/TelegramSendTracker.cs" Link="Services/TelegramSendTracker.cs" />
     <Compile Include="../../Services/TelegramApiCredentials.cs" Link="Services/TelegramApiCredentials.cs" />
+    <Compile Include="../../Models/HologramPackage.cs" Link="Models/HologramPackage.cs" />
+    <Compile Include="../../Services/HologramPackageReader.cs" Link="Services/HologramPackageReader.cs" />
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

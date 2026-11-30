@@ -96,7 +96,9 @@
     <Compile Include="Content\FloorPlanRenderer.cs" />
     <Compile Include="Content\SpatialMappingRenderer.cs" />
     <Compile Include="Content\AnchorRenderer.cs" />
+    <Compile Include="Content\HologramModelRenderer.cs" />
     <Compile Include="Models\FloorPlan.cs" />
+    <Compile Include="Models\HologramPackage.cs" />
     <Compile Include="Navigation\AccessibleGuidance.cs" />
     <Compile Include="Navigation\IndoorNavigation.cs" />
     <Compile Include="Services\CompassService.cs" />
@@ -119,6 +121,7 @@
     <Compile Include="Services\TelegramConversationController.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\FloorPlanService.cs" />
     <Compile Include="Services\GuidanceFeedbackService.cs" />
+    <Compile Include="Services\HologramPackageReader.cs" />
     <Compile Include="Services\CalibrationService.cs" />
     <Compile Include="Services\SpatialMappingService.cs" />
     <Compile Include="Services\AnchorStoreService.cs" />
@@ -184,6 +187,9 @@
     </PackageReference>
     <PackageReference Include="Microsoft.NETCore.UniversalWindowsPlatform">
       <Version>6.2.14</Version>
+    </PackageReference>
+    <PackageReference Include="Newtonsoft.Json">
+      <Version>13.0.3</Version>
     </PackageReference>
     <PackageReference Include="SharpDX">
       <Version>4.2.0</Version>

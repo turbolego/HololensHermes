@@ -9,6 +9,7 @@
 #define DRAW_SAMPLE_CONTENT
 
 using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Windows.Gaming.Input;
 using Windows.Graphics.DirectX.Direct3D11;
@@ -46,6 +47,10 @@ namespace HololensHermes
         private AnchorRenderer anchorRenderer;
         private SpatialMappingRenderer spatialMappingRenderer;
         private ConversationPanelRenderer conversationPanelRenderer;
+        private HologramModelRenderer hologramModelRenderer;
+        private readonly ConcurrentQueue<HologramPackage> pendingHologramPackages =
+            new ConcurrentQueue<HologramPackage>();
+        private readonly ConcurrentQueue<bool> pendingHologramRemovals = new ConcurrentQueue<bool>();
 #if TDLIB
         private TelegramConversationController conversationController;
 #else
@@ -151,10 +156,13 @@ namespace HololensHermes
             anchorRenderer = new AnchorRenderer(deviceResources);
             spatialMappingRenderer = new SpatialMappingRenderer(deviceResources);
             conversationPanelRenderer = new ConversationPanelRenderer(deviceResources);
+            hologramModelRenderer = new HologramModelRenderer(deviceResources);
             conversationSpeechService = new GuidanceFeedbackService();
 #if TDLIB
             conversationController = new TelegramConversationController(ShowConversationText, ShowTelegramConversation,
                 (bytes, caption, cancellationToken) => conversationPanelRenderer.SetImageAsync(bytes, cancellationToken, caption),
+                package => pendingHologramPackages.Enqueue(package),
+                () => pendingHologramRemovals.Enqueue(true),
                 conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService());
 #else
             conversationController = new ConversationController(ShowConversationText, new MediaCaptureService(),
@@ -163,6 +171,7 @@ namespace HololensHermes
                 conversationSpeechService.StopSpeech);
 #endif
             InitializeConversationPanel();
+            InitializeHologramModelRenderer();
 
             spatialInputHandler = new SpatialInputHandler();
 
@@ -245,6 +254,11 @@ namespace HololensHermes
                 spatialMappingRenderer.Dispose();
                 spatialMappingRenderer = null;
             }
+            if (hologramModelRenderer != null)
+            {
+                hologramModelRenderer.Dispose();
+                hologramModelRenderer = null;
+            }
             if (conversationPanelRenderer != null)
             {
                 conversationPanelRenderer.Dispose();
@@ -304,6 +318,7 @@ namespace HololensHermes
                     // tracks the user as they move through the room.
                     SpatialPointerPose headPose = SpatialPointerPose.TryGetAtTimestamp(
                         stationaryReferenceFrame.CoordinateSystem, prediction.Timestamp);
+                    PlacePendingHolograms(headPose);
                     conversationPanelRenderer.PlaceOnce(headPose);
                     conversationPanelRenderer.SetGestureActions(conversationController.AvailableGestureActions);
                     conversationPanelRenderer.SetGaze(headPose);
@@ -486,6 +501,7 @@ namespace HololensHermes
                             floorPlanRenderer.Render(holographicFrame);
                             anchorRenderer.Render(holographicFrame);
                             spatialMappingRenderer.Render(holographicFrame);
+                            hologramModelRenderer.Render(cameraPose.HolographicCamera.IsStereo);
                             conversationPanelRenderer.Render(cameraPose.HolographicCamera.IsStereo);
 
                             if (canCommitDirect3D11DepthBuffer)
@@ -572,6 +588,7 @@ namespace HololensHermes
                 case Windows.System.VirtualKey.F2: conversationController?.KeyDown(ConversationKey.ToggleImage); break;
                 case Windows.System.VirtualKey.F5: conversationController?.KeyDown(ConversationKey.Pair); break;
                 case Windows.System.VirtualKey.F6: conversationController?.KeyDown(ConversationKey.CheckPairing); break;
+                case Windows.System.VirtualKey.F7: conversationController?.KeyDown(ConversationKey.RemoveHologram); break;
             }
         }
 
@@ -607,6 +624,42 @@ namespace HololensHermes
             }
         }
 
+        private async void InitializeHologramModelRenderer()
+        {
+            try
+            {
+                await hologramModelRenderer.CreateDeviceDependentResourcesAsync();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Hologram model renderer initialization failed: " + ex.Message);
+                conversationPanelRenderer?.SetText("3D hologram rendering is unavailable.");
+            }
+        }
+
+        private void PlacePendingHolograms(SpatialPointerPose headPose)
+        {
+            if (hologramModelRenderer == null) return;
+            bool remove;
+            while (pendingHologramRemovals.TryDequeue(out remove))
+                hologramModelRenderer.RemoveLatest();
+            if (headPose == null) return;
+            HologramPackage package;
+            while (pendingHologramPackages.TryDequeue(out package))
+            {
+                try
+                {
+                    if (!hologramModelRenderer.AddModel(package, headPose))
+                        conversationPanelRenderer?.SetText("The hologram could not be placed from the current head pose.");
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("Hologram model could not be placed: " + ex.GetType().Name);
+                    conversationPanelRenderer?.SetText("The hologram could not be placed: " + ex.Message);
+                }
+            }
+        }
+
         /// <summary>
         /// Notifies renderers that device resources need to be released.
         /// </summary>
@@ -616,6 +669,7 @@ namespace HololensHermes
             floorPlanRenderer?.ReleaseDeviceDependentResources();
             anchorRenderer?.ReleaseDeviceDependentResources();
             spatialMappingRenderer?.ReleaseDeviceDependentResources();
+            hologramModelRenderer?.ReleaseDeviceDependentResources();
             conversationPanelRenderer?.ReleaseDeviceResources();
 #endif
         }
@@ -629,6 +683,7 @@ namespace HololensHermes
             floorPlanRenderer?.CreateDeviceDependentResourcesAsync();
             anchorRenderer?.CreateDeviceDependentResourcesAsync();
             spatialMappingRenderer?.CreateDeviceDependentResourcesAsync();
+            if (hologramModelRenderer != null) InitializeHologramModelRenderer();
             if (conversationPanelRenderer != null) InitializeConversationPanel();
 #endif
         }

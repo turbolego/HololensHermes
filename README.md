@@ -49,6 +49,9 @@ The repository includes:
   panel, and speech flow, pending a compatible relay and hardware verification.
 - A direct Telegram client using TDLib, pending account, device, and
   distribution validation.
+- Incoming ZIP hologram packages are validated and their uncompressed GLB 2.0
+  triangle meshes can be rendered as world-locked Direct3D models. This
+  first slice is not yet a full glTF renderer or spatial-placement workflow.
 - Cross-platform navigation and conversation tests using fake adapters.
 
 The app does not yet load a floor plan or route. The single-device relay
@@ -76,6 +79,45 @@ cannot be reliably cancelled. Left/right arrows page the panel. Photo, Voice,
 Chats, Image/Text, Next, and Settings are also available through gaze and air
 tap. Incoming text is spoken automatically.
 Keep QR links private and do not enter credentials into the relay build.
+
+### Telegram hologram attachments
+
+The TDLib client accepts incoming `.zip` documents in the selected chat. A
+package must contain `manifest.json` and `model.glb`; an optional `preview.png`
+is ignored. The manifest requires `schemaVersion: 1`, `assetId`, `name`,
+`format: "glb"`, `units: "meters"`, and the SHA-256 of the exact `model.glb`
+bytes. `recommendedScale` defaults to `1`, and `placement` may be `front` or
+`surface`. For example:
+
+```json
+{
+  "schemaVersion": 1,
+  "assetId": "hologram-001",
+  "name": "Wooden chair",
+  "format": "glb",
+  "units": "meters",
+  "recommendedScale": 1.0,
+  "placement": "front",
+  "sha256": "<SHA-256 of model.glb>"
+}
+```
+
+Send the ZIP as a Telegram document (Hermes can use its `MEDIA:` directive
+with the ZIP path). The archive is limited to 10 MiB, the GLB to 8 MiB, and
+the renderer to 60,000 vertices, 180,000 triangle indices, and 10 m maximum
+scaled dimensions. The importer supports embedded, uncompressed GLB 2.0
+triangle geometry with float positions and optional normals. Draco and
+Meshopt compression, node transforms, and texture rendering are not supported;
+base material colors are used.
+
+Models are placed approximately 1.35 m in front of the current head pose.
+`F7` removes the latest model. The manifest's `surface` preference is
+acknowledged but currently falls back to front placement. Surface detection,
+move/rotate gestures, persistent anchors, and model caching are not yet
+implemented. See [PLAN3_REMAINING.md](./PLAN3_REMAINING.md) for the remaining
+generation, placement, persistence, scene-control, and device-validation work.
+No Meshy/Hermes MCP server is required by the headset receiver; generation and
+delivery remain external Hermes-side work.
 
 ### Legacy relay controls
 
@@ -116,6 +158,7 @@ The pairing link is kept only in memory.
 | **Targets** | Route validation, guidance logic, and an anchor renderer exist; Hermes goal resolution and route loading are not connected. |
 | **Compass** | `CompassService` reads heading for renderer transforms; the running app has no loaded floor plan to rotate. |
 | **Telegram** | The default TDLib client talks directly to Telegram as the signed-in user. The optional legacy relay build does not route Telegram conversation updates. |
+| **3D holograms** | Incoming ZIP attachments are bounded, checksum-validated, parsed as uncompressed GLB geometry, and rendered in front of the user; surface placement and persistence are not connected. |
 | **Hermes** | `HermesApiService` contains prototype goal/floor-plan/feedback calls, but is not connected to the running interaction flow and has no agreed conversational-agent contract yet. |
 
 No external render engine — all rendering is custom Direct3D 11 with SharpDX (forked from the HololensSatelliteViewer holographic pipeline).
@@ -137,12 +180,14 @@ HololensHermes/
 │   ├── FloorPlanRenderer.cs    # 2D floor-plan quad, world-locked, compass-rotated
 │   ├── SpatialMappingRenderer.cs  # Optional mesh visualization
 │   ├── AnchorRenderer.cs       # Pulsing target marker + arrow at a POI anchor
+│   ├── HologramModelRenderer.cs # Direct3D renderer for imported GLB meshes
 │   ├── SpatialInputHandler.cs  # Gesture/click input
 │   ├── ConversationPanelRenderer.cs # Experimental world-locked text panel
 │   └── Shaders/                # D3D11 shaders (shared with the viewer scaffold)
 ├── Models/
 │   └── FloorPlan.cs            # Floor plan metadata (image URI, size in meters, north rotation)
 ├── Services/
+│   ├── HologramPackageReader.cs # Bounded ZIP, manifest, checksum, and GLB validation
 │   ├── HermesApiService.cs     # HTTPS client to Hermes backend (goal, floor-plan, feedback)
 │   ├── TelegramService.cs      # Optional legacy relay client
 │   ├── TdLibClient.cs          # Direct Telegram authorization and messaging

@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using HololensHermes.Models;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
@@ -25,6 +27,8 @@ namespace HololensHermes.Services
         private readonly Action<string> show;
         private readonly Action<string, string, IList<TelegramMessagePreview>> showConversation;
         private readonly Func<byte[], string, CancellationToken, Task> showImage;
+        private readonly Action<HologramPackage> showHologram;
+        private readonly Action removeLatestHologram;
         private readonly Func<string, Task> speak;
         private readonly Action stopSpeech;
         private readonly MediaCaptureService capture;
@@ -36,6 +40,13 @@ namespace HololensHermes.Services
         private readonly Dictionary<Tuple<long, long>, StorageFile> uploads = new Dictionary<Tuple<long, long>, StorageFile>();
         private readonly Dictionary<Tuple<long, long>, TelegramPhotoThumbnail> photoThumbnails =
             new Dictionary<Tuple<long, long>, TelegramPhotoThumbnail>();
+        private readonly HashSet<Tuple<long, long>> attemptedHologramDownloads =
+            new HashSet<Tuple<long, long>>();
+        private readonly Dictionary<Tuple<long, long>, string> importedHolograms =
+            new Dictionary<Tuple<long, long>, string>();
+        private readonly Dictionary<Tuple<long, long>, string> failedHolograms =
+            new Dictionary<Tuple<long, long>, string>();
+        private readonly Queue<TdApi.Message> pendingHologramDownloads = new Queue<TdApi.Message>();
         private readonly HashSet<Tuple<long, long>> failedPhotoThumbnails = new HashSet<Tuple<long, long>>();
         private readonly TelegramSendTracker sendTracker = new TelegramSendTracker();
         private TdLibClient client;
@@ -48,6 +59,7 @@ namespace HololensHermes.Services
         private bool sendingMedia;
         private bool loadingChat;
         private bool loadingPhotoThumbnail;
+        private int activeHologramDownloads;
         private CancellationTokenSource captureCancellation;
         private TdApi.MessagePhoto lastPhoto;
         private long lastPhotoMessageId;
@@ -62,12 +74,15 @@ namespace HololensHermes.Services
 
         public TelegramConversationController(Action<string> show,
             Action<string, string, IList<TelegramMessagePreview>> showConversation,
-            Func<byte[], string, CancellationToken, Task> showImage, Func<string, Task> speak, Action stopSpeech,
+            Func<byte[], string, CancellationToken, Task> showImage, Action<HologramPackage> showHologram,
+            Action removeLatestHologram, Func<string, Task> speak, Action stopSpeech,
             MediaCaptureService capture)
         {
             this.show = show ?? throw new ArgumentNullException("show");
             this.showConversation = showConversation ?? throw new ArgumentNullException("showConversation");
             this.showImage = showImage ?? throw new ArgumentNullException("showImage");
+            this.showHologram = showHologram ?? throw new ArgumentNullException("showHologram");
+            this.removeLatestHologram = removeLatestHologram ?? throw new ArgumentNullException("removeLatestHologram");
             this.speak = speak ?? throw new ArgumentNullException("speak");
             this.stopSpeech = stopSpeech ?? throw new ArgumentNullException("stopSpeech");
             this.capture = capture ?? throw new ArgumentNullException("capture");
@@ -132,6 +147,11 @@ namespace HololensHermes.Services
                 AcceptInput();
             else if (key == ConversationKey.Pair && mode == Mode.Viewing)
                 StartOperation(RefreshChatsAsync, Mode.Chats);
+            else if (key == ConversationKey.RemoveHologram && mode == Mode.Viewing)
+            {
+                removeLatestHologram();
+                ShowConversation();
+            }
             else if (key == ConversationKey.Photo && mode == Mode.Viewing)
                 StartOperation(() => CaptureAndSendAsync(false), Mode.Viewing);
             else if (key == ConversationKey.Voice && mode == Mode.Viewing)
@@ -475,6 +495,7 @@ namespace HololensHermes.Services
         {
             chats.Clear();
             messages.Clear();
+            ClearHologramDownloadState();
             photoThumbnails.Clear();
             failedPhotoThumbnails.Clear();
             sendTracker.Clear();
@@ -674,6 +695,7 @@ namespace HololensHermes.Services
             chatId = 0;
             client.SelectChat(0);
             messages.Clear();
+            ClearHologramDownloadState();
             photoThumbnails.Clear();
             failedPhotoThumbnails.Clear();
             sendTracker.Clear();
@@ -689,6 +711,7 @@ namespace HololensHermes.Services
             chatTitle = chat.Title;
             client.SelectChat(chatId);
             messages.Clear();
+            ClearHologramDownloadState();
             photoThumbnails.Clear();
             failedPhotoThumbnails.Clear();
             sendTracker.Clear();
@@ -712,6 +735,9 @@ namespace HololensHermes.Services
                 if (message != null) AddMessage(message, false);
             mode = Mode.Viewing;
             ShowConversation();
+            var latestModel = OrderedMessages().Where(item => !item.IsOutgoing && IsHologramDocument(item))
+                .LastOrDefault();
+            if (latestModel != null) QueueHologramDownload(latestModel);
         }
 
         private void AddMessage(TdApi.Message message, bool speakIncoming)
@@ -732,6 +758,8 @@ namespace HololensHermes.Services
             if (isNew && speakIncoming && !message.IsOutgoing && text != null &&
                 text.Text != null && !string.IsNullOrWhiteSpace(text.Text.Text))
                 SpeakMessage(text.Text.Text);
+            if (isNew && speakIncoming && !message.IsOutgoing && IsHologramDocument(message))
+                QueueHologramDownload(message);
         }
 
         private async void SpeakMessage(string text)
@@ -751,10 +779,12 @@ namespace HololensHermes.Services
             {
                 var content = message.Content as TdApi.MessageText;
                 var photo = message.Content as TdApi.MessagePhoto;
+                var document = message.Content as TdApi.MessageDocument;
                 var text = content != null && content.Text != null ? content.Text.Text :
                     photo != null && photo.Caption != null && !string.IsNullOrEmpty(photo.Caption.Text)
                         ? "[photo] " + photo.Caption.Text :
-                    photo != null ? "[photo]" : "[media]";
+                    photo != null ? "[photo]" :
+                    IsHologramDocument(message) ? ModelMessageText(message, document) : "[media]";
                 if (message.SendingState != null) text += " (sending)";
                 var key = Tuple.Create(message.ChatId, message.Id);
                 TelegramPhotoThumbnail thumbnail = null;
@@ -769,7 +799,8 @@ namespace HololensHermes.Services
                     ThumbnailFailed = photo != null && failedPhotoThumbnails.Contains(key)
                 });
             }
-            var instructions = "Enter: message  F3: photo  F4: voice  F5: chats  F1: sign out";
+            var instructions = "Enter: message  F3: photo  F4: voice  F5: chats  F7: remove last hologram";
+            instructions += "  F1: sign out";
             if (lastPhoto != null) instructions += "  F2: latest image";
             showConversation(chatTitle ?? "Telegram", instructions, previews);
             LoadVisiblePhotoThumbnail();
@@ -789,6 +820,108 @@ namespace HololensHermes.Services
             if (message == null) return;
             loadingPhotoThumbnail = true;
             LoadPhotoThumbnailAsync(message, chatId);
+        }
+
+        private static bool IsHologramDocument(TdApi.Message message)
+        {
+            var content = message == null ? null : message.Content as TdApi.MessageDocument;
+            var document = content == null ? null : content.Document;
+            if (document == null || document.DocumentValue == null ||
+                string.IsNullOrWhiteSpace(document.FileName) ||
+                !document.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var mimeType = document.MimeType ?? string.Empty;
+            return mimeType.Length == 0 || mimeType == "application/zip" ||
+                mimeType == "application/x-zip-compressed" || mimeType == "application/octet-stream";
+        }
+
+        private string ModelMessageText(TdApi.Message message, TdApi.MessageDocument content)
+        {
+            var document = content == null ? null : content.Document;
+            var key = Tuple.Create(message.ChatId, message.Id);
+            string modelName;
+            if (importedHolograms.TryGetValue(key, out modelName))
+                return "[3D model received: " + modelName + "]";
+            string failure;
+            if (failedHolograms.TryGetValue(key, out failure))
+                return "[3D model failed: " + failure + "]";
+            return "[3D model: " + (document == null ? "ZIP attachment" : document.FileName) + "]";
+        }
+
+        private void QueueHologramDownload(TdApi.Message message)
+        {
+            if (disposed || message == null || message.ChatId != chatId || !IsHologramDocument(message))
+                return;
+            var key = Tuple.Create(message.ChatId, message.Id);
+            if (!attemptedHologramDownloads.Add(key)) return;
+            pendingHologramDownloads.Enqueue(message);
+            StartNextHologramDownload();
+        }
+
+        private void StartNextHologramDownload()
+        {
+            if (disposed || activeHologramDownloads != 0 || pendingHologramDownloads.Count == 0)
+                return;
+            var message = pendingHologramDownloads.Dequeue();
+            if (message.ChatId != chatId)
+            {
+                StartNextHologramDownload();
+                return;
+            }
+            activeHologramDownloads++;
+            LoadHologramPackageAsync(message, chatId);
+        }
+
+        private async void LoadHologramPackageAsync(TdApi.Message message, long requestedChatId)
+        {
+            var key = Tuple.Create(requestedChatId, message.Id);
+            try
+            {
+                var content = message.Content as TdApi.MessageDocument;
+                var document = content == null ? null : content.Document;
+                var file = document == null ? null : document.DocumentValue;
+                if (file == null)
+                    throw new InvalidDataException("The Telegram document has no downloadable file.");
+                if (file.Size > HologramPackageReader.MaxPackageBytes ||
+                    file.ExpectedSize > HologramPackageReader.MaxPackageBytes)
+                    throw new InvalidDataException("The hologram ZIP exceeds the download limit.");
+
+                var bytes = await DownloadFileBytesAsync(file.Id, HologramPackageReader.MaxPackageBytes);
+                var package = HologramPackageReader.Read(bytes);
+                if (!disposed && chatId == requestedChatId)
+                {
+                    showHologram(package);
+                    importedHolograms[key] = package.Placement == "surface"
+                        ? package.Name + " (surface placement unavailable; placed in front)"
+                        : package.Name + " (placed in front)";
+                    failedHolograms.Remove(key);
+                    ShowConversation();
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!disposed && chatId == requestedChatId)
+                {
+                    var messageText = ex.Message ?? ex.GetType().Name;
+                    failedHolograms[key] = messageText.Length > 90
+                        ? messageText.Substring(0, 87) + "..." : messageText;
+                    Debug.WriteLine("Telegram hologram attachment could not be loaded: " + ex.GetType().Name);
+                    ShowConversation();
+                }
+            }
+            finally
+            {
+                activeHologramDownloads--;
+                StartNextHologramDownload();
+            }
+        }
+
+        private void ClearHologramDownloadState()
+        {
+            attemptedHologramDownloads.Clear();
+            importedHolograms.Clear();
+            failedHolograms.Clear();
+            pendingHologramDownloads.Clear();
         }
 
         private async void LoadPhotoThumbnailAsync(TdApi.Message message, long requestedChatId)
@@ -1001,18 +1134,18 @@ namespace HololensHermes.Services
                 fileId, 1, 0, maxBytes + 1, true));
             if (downloaded.Local == null || !downloaded.Local.IsDownloadingCompleted ||
                 string.IsNullOrEmpty(downloaded.Local.Path))
-                throw new InvalidOperationException("The Telegram image did not finish downloading within the size limit.");
+                throw new InvalidOperationException("The Telegram file did not finish downloading within the size limit.");
             var file = await StorageFile.GetFileFromPathAsync(downloaded.Local.Path);
             byte[] bytes;
             using (var stream = await file.OpenReadAsync())
             {
                 if (stream.Size == 0 || stream.Size > (ulong)maxBytes)
-                    throw new InvalidOperationException("The Telegram image exceeds the size limit.");
+                    throw new InvalidOperationException("The Telegram file exceeds the size limit.");
                 bytes = new byte[(int)stream.Size];
                 using (var reader = new DataReader(stream.GetInputStreamAt(0)))
                 {
                     if (await reader.LoadAsync((uint)bytes.Length) != bytes.Length)
-                        throw new InvalidOperationException("The Telegram image could not be read.");
+                        throw new InvalidOperationException("The Telegram file could not be read.");
                     reader.ReadBytes(bytes);
                 }
             }
