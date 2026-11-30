@@ -153,7 +153,7 @@ namespace HololensHermes
             conversationPanelRenderer = new ConversationPanelRenderer(deviceResources);
             conversationSpeechService = new GuidanceFeedbackService();
 #if TDLIB
-            conversationController = new TelegramConversationController(ShowConversationText,
+            conversationController = new TelegramConversationController(ShowConversationText, ShowTelegramConversation,
                 (bytes, caption, cancellationToken) => conversationPanelRenderer.SetImageAsync(bytes, cancellationToken, caption),
                 conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService());
 #else
@@ -588,6 +588,11 @@ namespace HololensHermes
         public void ShowConversationText(string text)
         {
             conversationPanelRenderer?.SetText(text);
+        }
+
+        public void ShowTelegramConversation(string title, string instructions, IList<TelegramMessagePreview> messages)
+        {
+            conversationPanelRenderer?.SetConversation(title, instructions, messages);
         }
 
         private async void InitializeConversationPanel()

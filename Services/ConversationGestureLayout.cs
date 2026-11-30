@@ -15,6 +15,7 @@ namespace HololensHermes.Services
         internal const int PanelWidth = 1024;
         internal const int PanelHeight = 512;
         internal const int FooterTop = 432;
+        internal const int MaxVisibleChatMessages = 10;
         internal const float HalfWidth = 0.65f;
         internal const float HalfHeight = 0.325f;
         internal static readonly ConversationGestureAction[] Actions =

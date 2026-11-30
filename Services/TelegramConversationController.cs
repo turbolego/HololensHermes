@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
 using TdApi = Telegram.Td.Api;
@@ -13,6 +14,8 @@ namespace HololensHermes.Services
 {
     internal sealed class TelegramConversationController : IDisposable
     {
+        private const int MaxPhotoThumbnailBytes = 512 * 1024;
+
         private enum Mode
         {
             ApiId, ApiHash, Authorizing, Password, Chats, Viewing, Compose, Busy,
@@ -20,6 +23,7 @@ namespace HololensHermes.Services
         }
 
         private readonly Action<string> show;
+        private readonly Action<string, string, IList<TelegramMessagePreview>> showConversation;
         private readonly Func<byte[], string, CancellationToken, Task> showImage;
         private readonly Func<string, Task> speak;
         private readonly Action stopSpeech;
@@ -30,6 +34,9 @@ namespace HololensHermes.Services
         private readonly List<TdApi.Chat> chats = new List<TdApi.Chat>();
         private readonly SortedDictionary<long, TdApi.Message> messages = new SortedDictionary<long, TdApi.Message>();
         private readonly Dictionary<Tuple<long, long>, StorageFile> uploads = new Dictionary<Tuple<long, long>, StorageFile>();
+        private readonly Dictionary<Tuple<long, long>, TelegramPhotoThumbnail> photoThumbnails =
+            new Dictionary<Tuple<long, long>, TelegramPhotoThumbnail>();
+        private readonly HashSet<Tuple<long, long>> failedPhotoThumbnails = new HashSet<Tuple<long, long>>();
         private readonly TelegramSendTracker sendTracker = new TelegramSendTracker();
         private TdLibClient client;
         private TelegramAuthorization authorization;
@@ -40,6 +47,7 @@ namespace HololensHermes.Services
         private bool processingAuthorization;
         private bool sendingMedia;
         private bool loadingChat;
+        private bool loadingPhotoThumbnail;
         private CancellationTokenSource captureCancellation;
         private TdApi.MessagePhoto lastPhoto;
         private long lastPhotoMessageId;
@@ -53,10 +61,12 @@ namespace HololensHermes.Services
         private Mode confirmationReturnMode;
 
         public TelegramConversationController(Action<string> show,
+            Action<string, string, IList<TelegramMessagePreview>> showConversation,
             Func<byte[], string, CancellationToken, Task> showImage, Func<string, Task> speak, Action stopSpeech,
             MediaCaptureService capture)
         {
             this.show = show ?? throw new ArgumentNullException("show");
+            this.showConversation = showConversation ?? throw new ArgumentNullException("showConversation");
             this.showImage = showImage ?? throw new ArgumentNullException("showImage");
             this.speak = speak ?? throw new ArgumentNullException("speak");
             this.stopSpeech = stopSpeech ?? throw new ArgumentNullException("stopSpeech");
@@ -178,6 +188,9 @@ namespace HololensHermes.Services
                         if (messages.TryGetValue(edited.MessageId, out existing))
                         {
                             existing.Content = edited.NewContent;
+                            var key = Tuple.Create(existing.ChatId, existing.Id);
+                            photoThumbnails.Remove(key);
+                            failedPhotoThumbnails.Remove(key);
                             if (existing.Id == lastPhotoMessageId && !(existing.Content is TdApi.MessagePhoto))
                             {
                                 lastPhoto = null;
@@ -462,6 +475,8 @@ namespace HololensHermes.Services
         {
             chats.Clear();
             messages.Clear();
+            photoThumbnails.Clear();
+            failedPhotoThumbnails.Clear();
             sendTracker.Clear();
             chatId = 0;
             chatTitle = null;
@@ -659,6 +674,8 @@ namespace HololensHermes.Services
             chatId = 0;
             client.SelectChat(0);
             messages.Clear();
+            photoThumbnails.Clear();
+            failedPhotoThumbnails.Clear();
             sendTracker.Clear();
             lastPhoto = null;
             lastPhotoMessageId = 0;
@@ -672,6 +689,8 @@ namespace HololensHermes.Services
             chatTitle = chat.Title;
             client.SelectChat(chatId);
             messages.Clear();
+            photoThumbnails.Clear();
+            failedPhotoThumbnails.Clear();
             sendTracker.Clear();
             lastPhoto = null;
             lastPhotoMessageId = 0;
@@ -705,12 +724,10 @@ namespace HololensHermes.Services
             if (mode == Mode.Viewing) ShowConversation();
             var text = message.Content as TdApi.MessageText;
             var photo = message.Content as TdApi.MessagePhoto;
-            if (photo != null && !message.IsOutgoing && message.Id >= lastPhotoMessageId)
+            if (photo != null && message.Id >= lastPhotoMessageId)
             {
                 lastPhoto = photo;
                 lastPhotoMessageId = message.Id;
-                if (isNew && speakIncoming && mode == Mode.Viewing)
-                    StartOperation(() => DisplayPhotoAsync(photo), Mode.Viewing);
             }
             if (isNew && speakIncoming && !message.IsOutgoing && text != null &&
                 text.Text != null && !string.IsNullOrWhiteSpace(text.Text.Text))
@@ -726,23 +743,120 @@ namespace HololensHermes.Services
         private void ShowConversation()
         {
             showingImage = false;
-            var text = new StringBuilder(chatTitle ?? "Telegram");
-            text.Append("\nEnter: message  F3: photo  F4: voice  F5: chats  F1: sign out");
-            text.Append("\nUse Settings to change the app ID/hash or log out.");
-            if (lastPhoto != null) text.Append("  F2: image");
-            text.Append("\n\n");
-            foreach (var message in OrderedMessages().Skip(Math.Max(0, messages.Count - 12)))
+            var visible = OrderedMessages()
+                .Skip(Math.Max(0, messages.Count - ConversationGestureLayout.MaxVisibleChatMessages))
+                .ToArray();
+            var previews = new List<TelegramMessagePreview>(visible.Length);
+            foreach (var message in visible)
             {
                 var content = message.Content as TdApi.MessageText;
-                text.Append(message.IsOutgoing ? "You: " : "Telegram: ");
                 var photo = message.Content as TdApi.MessagePhoto;
-                text.Append(content != null && content.Text != null ? content.Text.Text :
+                var text = content != null && content.Text != null ? content.Text.Text :
                     photo != null && photo.Caption != null && !string.IsNullOrEmpty(photo.Caption.Text)
-                        ? "[photo] " + photo.Caption.Text : "[media]");
-                if (message.SendingState != null) text.Append(" (sending)");
-                text.Append('\n');
+                        ? "[photo] " + photo.Caption.Text :
+                    photo != null ? "[photo]" : "[media]";
+                if (message.SendingState != null) text += " (sending)";
+                var key = Tuple.Create(message.ChatId, message.Id);
+                TelegramPhotoThumbnail thumbnail = null;
+                bool hasThumbnail = photo != null && photoThumbnails.TryGetValue(key, out thumbnail);
+                previews.Add(new TelegramMessagePreview
+                {
+                    Text = (message.IsOutgoing ? "You: " : "Telegram: ") + text,
+                    IsPhoto = photo != null,
+                    ThumbnailPixels = hasThumbnail ? thumbnail.Pixels : null,
+                    ThumbnailWidth = hasThumbnail ? thumbnail.Width : 0,
+                    ThumbnailHeight = hasThumbnail ? thumbnail.Height : 0,
+                    ThumbnailFailed = photo != null && failedPhotoThumbnails.Contains(key)
+                });
             }
-            show(text.ToString());
+            var instructions = "Enter: message  F3: photo  F4: voice  F5: chats  F1: sign out";
+            if (lastPhoto != null) instructions += "  F2: latest image";
+            showConversation(chatTitle ?? "Telegram", instructions, previews);
+            LoadVisiblePhotoThumbnail();
+        }
+
+        private void LoadVisiblePhotoThumbnail()
+        {
+            if (disposed || loadingPhotoThumbnail || mode != Mode.Viewing || chatId == 0) return;
+            var visible = OrderedMessages()
+                .Skip(Math.Max(0, messages.Count - ConversationGestureLayout.MaxVisibleChatMessages));
+            var message = visible.FirstOrDefault(item =>
+            {
+                var key = Tuple.Create(item.ChatId, item.Id);
+                return item.Content is TdApi.MessagePhoto &&
+                    !photoThumbnails.ContainsKey(key) && !failedPhotoThumbnails.Contains(key);
+            });
+            if (message == null) return;
+            loadingPhotoThumbnail = true;
+            LoadPhotoThumbnailAsync(message, chatId);
+        }
+
+        private async void LoadPhotoThumbnailAsync(TdApi.Message message, long requestedChatId)
+        {
+            var key = Tuple.Create(requestedChatId, message.Id);
+            try
+            {
+                var photo = message.Content as TdApi.MessagePhoto;
+                var size = photo == null || photo.Photo == null || photo.Photo.Sizes == null ? null :
+                    photo.Photo.Sizes.Where(item => item != null && item.Photo != null &&
+                        item.Width > 0 && item.Height > 0 &&
+                        item.Width <= 640 && item.Height <= 640 &&
+                        item.Photo.Size <= MaxPhotoThumbnailBytes &&
+                        item.Photo.ExpectedSize <= MaxPhotoThumbnailBytes)
+                    .OrderByDescending(item => (long)item.Width * item.Height)
+                    .FirstOrDefault();
+                if (size == null)
+                    throw new InvalidOperationException("The Telegram photo has no thumbnail within the display limits.");
+                var encoded = await DownloadFileBytesAsync(size.Photo.Id, MaxPhotoThumbnailBytes);
+                var thumbnail = await DecodePhotoThumbnailAsync(encoded);
+                if (!disposed && chatId == requestedChatId && messages.ContainsKey(message.Id))
+                    photoThumbnails[key] = thumbnail;
+            }
+            catch (Exception ex)
+            {
+                if (!disposed && chatId == requestedChatId)
+                    failedPhotoThumbnails.Add(key);
+                Debug.WriteLine("Telegram photo thumbnail could not be loaded: " + ex.GetType().Name);
+            }
+            finally
+            {
+                loadingPhotoThumbnail = false;
+                if (!disposed && mode == Mode.Viewing) ShowConversation();
+            }
+        }
+
+        private static async Task<TelegramPhotoThumbnail> DecodePhotoThumbnailAsync(byte[] encoded)
+        {
+            if (encoded == null || encoded.Length == 0 || encoded.Length > MaxPhotoThumbnailBytes)
+                throw new InvalidOperationException("The Telegram photo thumbnail is outside the size limit.");
+            using (var stream = new InMemoryRandomAccessStream())
+            {
+                using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+                {
+                    writer.WriteBytes(encoded);
+                    await writer.StoreAsync();
+                }
+                stream.Seek(0);
+                var decoder = await BitmapDecoder.CreateAsync(stream);
+                if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0 ||
+                    decoder.PixelWidth > 640 || decoder.PixelHeight > 640)
+                    throw new InvalidOperationException("The Telegram photo thumbnail dimensions are invalid.");
+                double scale = Math.Min(64.0 / decoder.PixelWidth, 64.0 / decoder.PixelHeight);
+                int width = Math.Max(1, (int)(decoder.PixelWidth * scale));
+                int height = Math.Max(1, (int)(decoder.PixelHeight * scale));
+                var pixels = await decoder.GetPixelDataAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Premultiplied,
+                    new BitmapTransform { ScaledWidth = (uint)width, ScaledHeight = (uint)height },
+                    ExifOrientationMode.IgnoreExifOrientation,
+                    ColorManagementMode.DoNotColorManage);
+                return new TelegramPhotoThumbnail
+                {
+                    Width = width,
+                    Height = height,
+                    Pixels = pixels.DetachPixelData()
+                };
+            }
         }
 
         private IOrderedEnumerable<TdApi.Message> OrderedMessages()
@@ -875,28 +989,34 @@ namespace HololensHermes.Services
                 s.Photo.ExpectedSize <= TelegramService.MaxReplyImageBytes)
                 .OrderByDescending(s => (long)s.Width * s.Height).FirstOrDefault();
             if (size == null) throw new InvalidOperationException("The Telegram photo exceeds the display limits.");
+            var bytes = await DownloadFileBytesAsync(size.Photo.Id, TelegramService.MaxReplyImageBytes);
+            if (disposed) return;
+            await showImage(bytes, null, CancellationToken.None);
+            if (!disposed) { mode = Mode.Viewing; showingImage = true; }
+        }
+
+        private async Task<byte[]> DownloadFileBytesAsync(int fileId, int maxBytes)
+        {
             var downloaded = (TdApi.File)await client.SendAsync(new TdApi.DownloadFile(
-                size.Photo.Id, 1, 0, TelegramService.MaxReplyImageBytes + 1, true));
+                fileId, 1, 0, maxBytes + 1, true));
             if (downloaded.Local == null || !downloaded.Local.IsDownloadingCompleted ||
                 string.IsNullOrEmpty(downloaded.Local.Path))
-                throw new InvalidOperationException("The Telegram photo did not finish downloading within the size limit.");
+                throw new InvalidOperationException("The Telegram image did not finish downloading within the size limit.");
             var file = await StorageFile.GetFileFromPathAsync(downloaded.Local.Path);
             byte[] bytes;
             using (var stream = await file.OpenReadAsync())
             {
-                if (stream.Size == 0 || stream.Size > TelegramService.MaxReplyImageBytes)
-                    throw new InvalidOperationException("The Telegram photo exceeds the size limit.");
+                if (stream.Size == 0 || stream.Size > (ulong)maxBytes)
+                    throw new InvalidOperationException("The Telegram image exceeds the size limit.");
                 bytes = new byte[(int)stream.Size];
                 using (var reader = new DataReader(stream.GetInputStreamAt(0)))
                 {
                     if (await reader.LoadAsync((uint)bytes.Length) != bytes.Length)
-                        throw new InvalidOperationException("The Telegram photo could not be read.");
+                        throw new InvalidOperationException("The Telegram image could not be read.");
                     reader.ReadBytes(bytes);
                 }
             }
-            if (disposed) return;
-            await showImage(bytes, null, CancellationToken.None);
-            if (!disposed) { mode = Mode.Viewing; showingImage = true; }
+            return bytes;
         }
 
         private void ReportError(string message, Exception ex)
@@ -920,9 +1040,28 @@ namespace HololensHermes.Services
             input.Clear();
             messages.Clear();
             chats.Clear();
+            photoThumbnails.Clear();
+            failedPhotoThumbnails.Clear();
             sendTracker.Clear();
             stopSpeech();
             if (client != null) client.Dispose();
         }
+    }
+
+    internal sealed class TelegramMessagePreview
+    {
+        internal string Text { get; set; }
+        internal bool IsPhoto { get; set; }
+        internal byte[] ThumbnailPixels { get; set; }
+        internal int ThumbnailWidth { get; set; }
+        internal int ThumbnailHeight { get; set; }
+        internal bool ThumbnailFailed { get; set; }
+    }
+
+    internal sealed class TelegramPhotoThumbnail
+    {
+        internal byte[] Pixels { get; set; }
+        internal int Width { get; set; }
+        internal int Height { get; set; }
     }
 }

@@ -18,6 +18,9 @@ namespace HololensHermes.Content
     {
         private const int Width = ConversationGestureLayout.PanelWidth;
         private const int Height = ConversationGestureLayout.PanelHeight;
+        private const int ChatMessagesTop = 88;
+        private const int ChatRowHeight = 33;
+        private const int ChatThumbnailSize = 29;
         private readonly DeviceResources _resources;
         private readonly List<string> _pages = new List<string>();
         private VertexShader _vertexShader;
@@ -39,6 +42,9 @@ namespace HololensHermes.Content
         private bool _placed;
         private byte[] _imagePixels;
         private string _imageCaption;
+        private string _conversationTitle;
+        private string _conversationInstructions;
+        private IList<TelegramMessagePreview> _conversationMessages;
         private ConversationGestureAction _gestureActions;
         private ConversationGestureAction _hoveredAction;
 
@@ -96,7 +102,8 @@ namespace HololensHermes.Content
                     IsDepthClipEnabled = true
                 });
                 _ready = true;
-                SetText(_text);
+                if (_conversationMessages != null) UpdateTexture();
+                else SetText(_text);
             }
             catch
             {
@@ -110,6 +117,9 @@ namespace HololensHermes.Content
             _text = string.IsNullOrWhiteSpace(text) ? "No message." : text;
             _imagePixels = null;
             _imageCaption = null;
+            _conversationTitle = null;
+            _conversationInstructions = null;
+            _conversationMessages = null;
             if (!_ready) return;
             _pages.Clear();
             using (var format = new SharpDX.DirectWrite.TextFormat(_resources.DWriteFactory, "Segoe UI", 40))
@@ -138,6 +148,22 @@ namespace HololensHermes.Content
             UpdateTexture();
         }
 
+        public void SetConversation(string title, string instructions, IList<TelegramMessagePreview> messages)
+        {
+            _text = title ?? "Telegram";
+            _imagePixels = null;
+            _imageCaption = null;
+            _conversationTitle = _text;
+            _conversationInstructions = instructions ?? string.Empty;
+            _conversationMessages = messages == null
+                ? new List<TelegramMessagePreview>()
+                : new List<TelegramMessagePreview>(messages);
+            _pages.Clear();
+            _pages.Add(_text);
+            _page = 0;
+            if (_ready) UpdateTexture();
+        }
+
         public void ChangePage(int offset)
         {
             if (!_ready || _pages.Count == 0) return;
@@ -156,7 +182,10 @@ namespace HololensHermes.Content
 
         public void ResetPlacement() { _placed = false; }
 
-        public bool CanAdvancePage { get { return _imagePixels == null && _pages.Count > 1; } }
+        public bool CanAdvancePage
+        {
+            get { return _conversationMessages == null && _imagePixels == null && _pages.Count > 1; }
+        }
 
         public void SetGestureActions(ConversationGestureAction actions)
         {
@@ -209,6 +238,10 @@ namespace HololensHermes.Content
                     Format.B8G8R8A8_UNorm, SharpDX.Direct2D1.AlphaMode.Premultiplied))))
             using (var format = new SharpDX.DirectWrite.TextFormat(_resources.DWriteFactory, "Segoe UI", 40))
             using (var footerFormat = new SharpDX.DirectWrite.TextFormat(_resources.DWriteFactory, "Segoe UI", 22))
+            using (var chatTitleFormat = new SharpDX.DirectWrite.TextFormat(_resources.DWriteFactory, "Segoe UI", 30))
+            using (var chatInstructionsFormat = new SharpDX.DirectWrite.TextFormat(_resources.DWriteFactory, "Segoe UI", 18))
+            using (var chatMessageFormat = new SharpDX.DirectWrite.TextFormat(_resources.DWriteFactory, "Segoe UI", 22))
+            using (var thumbnailFormat = new SharpDX.DirectWrite.TextFormat(_resources.DWriteFactory, "Segoe UI", 14))
             using (var brush = new SharpDX.Direct2D1.SolidColorBrush(target, new RawColor4(1, 1, 1, 1)))
             using (var background = new SharpDX.Direct2D1.SolidColorBrush(target, new RawColor4(0.04f, 0.12f, 0.22f, 1)))
             using (var highlight = new SharpDX.Direct2D1.SolidColorBrush(target, new RawColor4(0.12f, 0.32f, 0.48f, 1)))
@@ -219,10 +252,41 @@ namespace HololensHermes.Content
                 if (_imagePixels == null)
                 {
                     target.Clear(new RawColor4(0.04f, 0.12f, 0.22f, 1));
-                    target.DrawText(_pages[_page], format, new RawRectangleF(32, 24, Width - 32, ConversationGestureLayout.FooterTop - 40), brush);
-                    if (_pages.Count > 1)
-                        target.DrawText(string.Format("{0} / {1}  (left/right)", _page + 1, _pages.Count),
-                            footerFormat, new RawRectangleF(32, ConversationGestureLayout.FooterTop - 34, Width - 32, ConversationGestureLayout.FooterTop), brush);
+                    if (_conversationMessages == null)
+                    {
+                        target.DrawText(_pages[_page], format, new RawRectangleF(32, 24, Width - 32, ConversationGestureLayout.FooterTop - 40), brush);
+                        if (_pages.Count > 1)
+                            target.DrawText(string.Format("{0} / {1}  (left/right)", _page + 1, _pages.Count),
+                                footerFormat, new RawRectangleF(32, ConversationGestureLayout.FooterTop - 34, Width - 32, ConversationGestureLayout.FooterTop), brush);
+                    }
+                    else
+                    {
+                        target.DrawText(_conversationTitle, chatTitleFormat,
+                            new RawRectangleF(32, 16, Width - 32, 50), brush);
+                        target.DrawText(_conversationInstructions, chatInstructionsFormat,
+                            new RawRectangleF(32, 50, Width - 32, 78), brush);
+                        chatMessageFormat.WordWrapping = SharpDX.DirectWrite.WordWrapping.NoWrap;
+                        thumbnailFormat.TextAlignment = SharpDX.DirectWrite.TextAlignment.Center;
+                        thumbnailFormat.ParagraphAlignment = SharpDX.DirectWrite.ParagraphAlignment.Center;
+                        int count = Math.Min(ConversationGestureLayout.MaxVisibleChatMessages, _conversationMessages.Count);
+                        int first = _conversationMessages.Count - count;
+                        for (int i = 0; i < count; i++)
+                        {
+                            var message = _conversationMessages[first + i];
+                            float top = ChatMessagesTop + i * ChatRowHeight;
+                            target.DrawText(message.Text ?? string.Empty, chatMessageFormat,
+                                new RawRectangleF(32, top, Width - 72, top + ChatRowHeight), brush);
+                            if (message.IsPhoto && message.ThumbnailPixels == null)
+                            {
+                                var placeholder = new RawRectangleF(
+                                    Width - 32 - ChatThumbnailSize, top + 2,
+                                    Width - 32, top + 2 + ChatThumbnailSize);
+                                target.FillRectangle(placeholder, message.ThumbnailFailed ? disabled : highlight);
+                                target.DrawText(message.ThumbnailFailed ? "!" : "...",
+                                    thumbnailFormat, placeholder, brush);
+                            }
+                        }
+                    }
                 }
                 else if (!string.IsNullOrEmpty(_imageCaption))
                 {
@@ -251,7 +315,53 @@ namespace HololensHermes.Content
                 bitmap.CopyPixels(pixels, Width * 4);
             }
 
+            if (_conversationMessages != null)
+                CompositeConversationThumbnails(pixels);
             ReplaceTexture(pixels);
+        }
+
+        private void CompositeConversationThumbnails(byte[] pixels)
+        {
+            int count = Math.Min(ConversationGestureLayout.MaxVisibleChatMessages, _conversationMessages.Count);
+            int first = _conversationMessages.Count - count;
+            for (int i = 0; i < count; i++)
+            {
+                var message = _conversationMessages[first + i];
+                if (!message.IsPhoto || message.ThumbnailPixels == null) continue;
+                if (message.ThumbnailWidth <= 0 || message.ThumbnailHeight <= 0 ||
+                    message.ThumbnailPixels.Length != message.ThumbnailWidth * message.ThumbnailHeight * 4)
+                    throw new InvalidOperationException("The Telegram thumbnail pixel data is invalid.");
+
+                int left = Width - 32 - ChatThumbnailSize;
+                int top = ChatMessagesTop + i * ChatRowHeight + 2;
+                for (int y = 0; y < ChatThumbnailSize; y++)
+                {
+                    int sourceY = y * message.ThumbnailHeight / ChatThumbnailSize;
+                    for (int x = 0; x < ChatThumbnailSize; x++)
+                    {
+                        int sourceX = x * message.ThumbnailWidth / ChatThumbnailSize;
+                        int sourceOffset = (sourceY * message.ThumbnailWidth + sourceX) * 4;
+                        int destinationOffset = ((top + y) * Width + left + x) * 4;
+                        int alpha = message.ThumbnailPixels[sourceOffset + 3];
+                        if (alpha == 255)
+                        {
+                            Array.Copy(message.ThumbnailPixels, sourceOffset, pixels, destinationOffset, 4);
+                        }
+                        else if (alpha > 0)
+                        {
+                            int inverseAlpha = 255 - alpha;
+                            pixels[destinationOffset] = (byte)(message.ThumbnailPixels[sourceOffset] +
+                                pixels[destinationOffset] * inverseAlpha / 255);
+                            pixels[destinationOffset + 1] = (byte)(message.ThumbnailPixels[sourceOffset + 1] +
+                                pixels[destinationOffset + 1] * inverseAlpha / 255);
+                            pixels[destinationOffset + 2] = (byte)(message.ThumbnailPixels[sourceOffset + 2] +
+                                pixels[destinationOffset + 2] * inverseAlpha / 255);
+                            pixels[destinationOffset + 3] = (byte)(alpha +
+                                pixels[destinationOffset + 3] * inverseAlpha / 255);
+                        }
+                    }
+                }
+            }
         }
 
         public async Task SetImageAsync(byte[] encoded, CancellationToken cancellationToken, string caption = null)
@@ -259,6 +369,9 @@ namespace HololensHermes.Content
             if (encoded == null || encoded.Length == 0 || encoded.Length > TelegramService.MaxReplyImageBytes)
                 throw new ArgumentException("Image bytes are invalid.", "encoded");
             int generation = _generation;
+            _conversationTitle = null;
+            _conversationInstructions = null;
+            _conversationMessages = null;
             using (var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream())
             {
                 using (var writer = new Windows.Storage.Streams.DataWriter(stream.GetOutputStreamAt(0)))

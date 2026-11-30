@@ -68,11 +68,13 @@ Select the intended chat carefully: this signs in to your actual Telegram
 account.
 
 Press **Enter** to compose and send, **F3** for a photo, **F4** for a
-30-second voice note, **F5** for chats, **F2** to toggle the latest received
-photo, and **F1** twice to sign out. **Escape** cancels capture or composition
-and stops speech; a submitted message cannot be reliably cancelled. Left/right
-arrows page the panel. Photo, Voice, Chats, Image/Text, Next, and Settings are also
-available through gaze and air tap. Incoming text is spoken automatically.
+30-second voice note, **F5** for chats, **F2** to open the latest photo, and
+**F1** twice to sign out. Photo messages among the 10 most recent chat messages
+show inline thumbnails; the Image action opens the latest photo at a larger size.
+**Escape** cancels capture or composition and stops speech; submitted messages
+cannot be reliably cancelled. Left/right arrows page the panel. Photo, Voice,
+Chats, Image/Text, Next, and Settings are also available through gaze and air
+tap. Incoming text is spoken automatically.
 Keep QR links private and do not enter credentials into the relay build.
 
 ### Legacy relay controls
