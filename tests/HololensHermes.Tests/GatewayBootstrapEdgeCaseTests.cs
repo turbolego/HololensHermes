@@ -276,7 +276,8 @@ namespace HololensHermes.Tests
                 }
             });
             var bootstrap = GatewayBootstrap.Parse(json);
-            Assert.Equal(revision, GatewayBootstrap.SupportedRevision);
+            Assert.NotNull(bootstrap);
+            Assert.Equal(GatewayBootstrap.SupportedRevision, bootstrap.Endpoint.CodeSha, StringComparer.OrdinalIgnoreCase);
         }
 
         [Fact]

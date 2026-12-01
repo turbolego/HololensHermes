@@ -166,7 +166,7 @@ namespace HololensHermes.Tests
 
             // Sender 1 exceeds rate limit (5 attempts)
             for (int i = 0; i < 5; i++)
-                Assert.False(registry.TryClaim("wrong-" + i, 100, 100, true));
+                Assert.False(registry.TryClaim(("wrong" + i).PadRight(43, 'x'), 100, 100, true));
 
             // Even a valid claim from sender 1 is rate-limited
             Assert.False(registry.TryClaim(ticket.Code, 100, 100, true));
@@ -183,7 +183,7 @@ namespace HololensHermes.Tests
             var ticket = registry.Create();
 
             for (int i = 0; i < 5; i++)
-                Assert.False(registry.TryClaim("wrong-" + i, 100, 100, true));
+                Assert.False(registry.TryClaim(("wrong" + i).PadRight(43, 'x'), 100, 100, true));
 
             // Advance clock past 5 minutes
             now = now.AddMinutes(5);

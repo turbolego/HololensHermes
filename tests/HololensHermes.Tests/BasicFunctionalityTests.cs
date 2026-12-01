@@ -36,7 +36,7 @@ namespace HololensHermes.Tests
         public void ArrayOperations_Basic()
         {
             int[] numbers = { 1, 2, 3 };
-            Assert.Single(numbers);
+            Assert.Equal(3, numbers.Length);
             Assert.Equal(3, numbers[2]);
         }
     }
