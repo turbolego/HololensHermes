@@ -1,6 +1,6 @@
 param(
-    [string]$TdRoot = (Join-Path $PSScriptRoot '..\\.tdlib-build\\td'),
-    [string]$VcpkgRoot = (Join-Path $PSScriptRoot '..\\.tdlib-build\\vcpkg'),
+    [string]$TdRoot = (Join-Path $PSScriptRoot '..\.tdlib-build\td'),
+    [string]$VcpkgRoot = (Join-Path $PSScriptRoot '..\.tdlib-build\vcpkg'),
     [string]$VcpkgUrl = 'https://github.com/microsoft/vcpkg-tool/releases/download/2026-03-04/vcpkg.exe'
 )
 
@@ -51,7 +51,6 @@ $env:CMAKE_BUILD_PARALLEL_LEVEL = '3'
 if (-not (Test-Path (Join-Path $VcpkgRoot 'vcpkg.exe'))) {
     Download-With-Retry -Url $VcpkgUrl -Destination (Join-Path $VcpkgRoot 'vcpkg.exe')
 }
-
 & "$VcpkgRoot\bootstrap-vcpkg.bat" -disableMetrics
 if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed.' }
 & "$VcpkgRoot\vcpkg.exe" install gperf:x86-windows openssl:x86-uwp zlib:x86-uwp --disable-metrics
@@ -71,6 +70,12 @@ $output = Join-Path $TdRoot 'example\uwp\build-uwp\x86\RelWithDebInfo'
 $files = @('Telegram.Td.winmd', 'Telegram.Td.dll', 'libcrypto-3.dll', 'libssl-3.dll', 'zlib1.dll')
 foreach ($file in $files) {
     if (-not (Test-Path (Join-Path $output $file) -PathType Leaf)) {
-        throw "The TDLib build did not produce required file: $file"
+        throw "The TDLib build did not produce $file."
     }
 }
+$destination = Join-Path $PSScriptRoot '..\.tdlib-build\lib\x86'
+New-Item -ItemType Directory -Force -Path $destination | Out-Null
+foreach ($file in $files) {
+    Copy-Item -Path (Join-Path $output $file) -Destination (Join-Path $destination $file) -Force
+}
+Write-Host "TDLib x86 output: $((Resolve-Path $destination).Path)"
