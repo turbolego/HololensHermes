@@ -105,6 +105,7 @@
     <Compile Include="Services\ConversationSession.cs" />
     <Compile Include="Services\ConversationController.cs" />
     <Compile Include="Services\ConversationGestureLayout.cs" />
+    <Compile Include="Services\ConversationMessageFlowLayout.cs" />
     <Compile Include="Services\HermesApiService.cs" />
     <Compile Include="Services\LocationService.cs" />
     <Compile Include="Services\MediaCaptureService.cs" />

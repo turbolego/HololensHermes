@@ -19,8 +19,9 @@ namespace HololensHermes.Content
         private const int Width = ConversationGestureLayout.PanelWidth;
         private const int Height = ConversationGestureLayout.PanelHeight;
         private const int ChatMessagesTop = 88;
-        private const int ChatRowHeight = 33;
-        private const int ChatThumbnailSize = 29;
+        private const int ChatThumbnailSize = 56;
+        private const int ChatRowPadding = 6;
+        private const int ChatMessageTextRight = Width - 32 - ChatThumbnailSize - 8;
         private readonly DeviceResources _resources;
         private readonly List<string> _pages = new List<string>();
         private VertexShader _vertexShader;
@@ -47,6 +48,8 @@ namespace HololensHermes.Content
         private IList<TelegramMessagePreview> _conversationMessages;
         private ConversationGestureAction _gestureActions;
         private ConversationGestureAction _hoveredAction;
+        private IList<ConversationMessageFlowRow> _visibleMessageRows =
+            new List<ConversationMessageFlowRow>();
 
         public ConversationPanelRenderer(DeviceResources resources)
         {
@@ -265,25 +268,45 @@ namespace HololensHermes.Content
                             new RawRectangleF(32, 16, Width - 32, 50), brush);
                         target.DrawText(_conversationInstructions, chatInstructionsFormat,
                             new RawRectangleF(32, 50, Width - 32, 78), brush);
-                        chatMessageFormat.WordWrapping = SharpDX.DirectWrite.WordWrapping.NoWrap;
+                        chatMessageFormat.WordWrapping = SharpDX.DirectWrite.WordWrapping.Wrap;
+                        chatMessageFormat.ParagraphAlignment = SharpDX.DirectWrite.ParagraphAlignment.Near;
                         thumbnailFormat.TextAlignment = SharpDX.DirectWrite.TextAlignment.Center;
                         thumbnailFormat.ParagraphAlignment = SharpDX.DirectWrite.ParagraphAlignment.Center;
                         int count = Math.Min(ConversationGestureLayout.MaxVisibleChatMessages, _conversationMessages.Count);
                         int first = _conversationMessages.Count - count;
+                        var heights = new List<int>(count);
+                        var candidates = new List<TelegramMessagePreview>(count);
+                        int availableHeight = ConversationGestureLayout.FooterTop - ChatMessagesTop;
                         for (int i = 0; i < count; i++)
                         {
                             var message = _conversationMessages[first + i];
-                            float top = ChatMessagesTop + i * ChatRowHeight;
+                            candidates.Add(message);
+                            int height = Math.Max(message.IsPhoto ? ChatThumbnailSize + ChatRowPadding * 2 : 32,
+                                MeasureTextHeight(message.Text ?? string.Empty, chatMessageFormat,
+                                    ChatMessageTextRight - 32) + ChatRowPadding * 2);
+                            heights.Add(Math.Min(height, availableHeight));
+                        }
+                        _visibleMessageRows = ConversationMessageFlowRow.SelectLatest(
+                            heights, availableHeight);
+                        for (int i = 0; i < _visibleMessageRows.Count; i++)
+                        {
+                            var row = _visibleMessageRows[i];
+                            var message = candidates[row.MessageIndex];
+                            float top = ChatMessagesTop + row.Top;
                             target.DrawText(message.Text ?? string.Empty, chatMessageFormat,
-                                new RawRectangleF(32, top, Width - 72, top + ChatRowHeight), brush);
-                            if (message.IsPhoto && message.ThumbnailPixels == null)
+                                new RawRectangleF(32, top + ChatRowPadding, ChatMessageTextRight,
+                                    top + row.Height - ChatRowPadding), brush);
+                            if (message.IsPhoto)
                             {
                                 var placeholder = new RawRectangleF(
-                                    Width - 32 - ChatThumbnailSize, top + 2,
-                                    Width - 32, top + 2 + ChatThumbnailSize);
+                                    Width - 32 - ChatThumbnailSize,
+                                    top + (row.Height - ChatThumbnailSize) * 0.5f,
+                                    Width - 32,
+                                    top + (row.Height + ChatThumbnailSize) * 0.5f);
                                 target.FillRectangle(placeholder, message.ThumbnailFailed ? disabled : highlight);
-                                target.DrawText(message.ThumbnailFailed ? "!" : "...",
-                                    thumbnailFormat, placeholder, brush);
+                                if (message.ThumbnailPixels == null)
+                                    target.DrawText(message.ThumbnailFailed ? "!" : "...",
+                                        thumbnailFormat, placeholder, brush);
                             }
                         }
                     }
@@ -324,22 +347,28 @@ namespace HololensHermes.Content
         {
             int count = Math.Min(ConversationGestureLayout.MaxVisibleChatMessages, _conversationMessages.Count);
             int first = _conversationMessages.Count - count;
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < _visibleMessageRows.Count; i++)
             {
-                var message = _conversationMessages[first + i];
+                var row = _visibleMessageRows[i];
+                var message = _conversationMessages[first + row.MessageIndex];
                 if (!message.IsPhoto || message.ThumbnailPixels == null) continue;
                 if (message.ThumbnailWidth <= 0 || message.ThumbnailHeight <= 0 ||
                     message.ThumbnailPixels.Length != message.ThumbnailWidth * message.ThumbnailHeight * 4)
                     throw new InvalidOperationException("The Telegram thumbnail pixel data is invalid.");
 
-                int left = Width - 32 - ChatThumbnailSize;
-                int top = ChatMessagesTop + i * ChatRowHeight + 2;
-                for (int y = 0; y < ChatThumbnailSize; y++)
+                float fitScale = Math.Min((float)ChatThumbnailSize / message.ThumbnailWidth,
+                    (float)ChatThumbnailSize / message.ThumbnailHeight);
+                int width = Math.Max(1, (int)(message.ThumbnailWidth * fitScale));
+                int height = Math.Max(1, (int)(message.ThumbnailHeight * fitScale));
+                int boxTop = ChatMessagesTop + row.Top + (row.Height - ChatThumbnailSize) / 2;
+                int left = Width - 32 - ChatThumbnailSize + (ChatThumbnailSize - width) / 2;
+                int top = boxTop + (ChatThumbnailSize - height) / 2;
+                for (int y = 0; y < height; y++)
                 {
-                    int sourceY = y * message.ThumbnailHeight / ChatThumbnailSize;
-                    for (int x = 0; x < ChatThumbnailSize; x++)
+                    int sourceY = y * message.ThumbnailHeight / height;
+                    for (int x = 0; x < width; x++)
                     {
-                        int sourceX = x * message.ThumbnailWidth / ChatThumbnailSize;
+                        int sourceX = x * message.ThumbnailWidth / width;
                         int sourceOffset = (sourceY * message.ThumbnailWidth + sourceX) * 4;
                         int destinationOffset = ((top + y) * Width + left + x) * 4;
                         int alpha = message.ThumbnailPixels[sourceOffset + 3];
@@ -361,6 +390,18 @@ namespace HololensHermes.Content
                         }
                     }
                 }
+            }
+        }
+
+        private int MeasureTextHeight(string text, SharpDX.DirectWrite.TextFormat format, float width)
+        {
+            using (var layout = new SharpDX.DirectWrite.TextLayout(
+                _resources.DWriteFactory, text, format, width, 1000000))
+            {
+                int height = 0;
+                foreach (var line in layout.GetLineMetrics())
+                    height += (int)Math.Ceiling(line.Height);
+                return Math.Max(1, height);
             }
         }
 
