@@ -38,10 +38,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .tdlib-build/lib/x86
-          key: tdlib-x86-${{ hashFiles('.tdlib-build/td/.git/refs/heads/master') }}
+          key: tdlib-x86-fb93d53452290a7d3baa471e0e527e2a81e3411d-${{ runner.os }}
           restore-keys: |
             tdlib-x86-
-
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v3
 
