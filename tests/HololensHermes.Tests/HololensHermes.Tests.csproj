@@ -37,6 +37,8 @@
     <Compile Include="../../Services/HologramPackageReader.cs" Link="Services/HologramPackageReader.cs" />
     <Compile Include="../../Services/HologramSenderPolicy.cs" Link="Services/HologramSenderPolicy.cs" />
     <Compile Include="../../Services/LocalizationService.cs" Link="Services/LocalizationService.cs" />
+    <Compile Include="../../Relay/TurnBridge.cs" Link="Relay/TurnBridge.cs" />
+    <Compile Include="../../Services/CalibrationService.cs" Link="Services/CalibrationService.cs" />
     <Compile Include="../../Tools/HologramPackageTool/CubePackageGenerator.cs" Link="Tools/CubePackageGenerator.cs" />
   </ItemGroup>
   <ItemGroup>
