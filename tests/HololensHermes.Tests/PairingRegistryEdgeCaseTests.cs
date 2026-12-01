@@ -65,7 +65,8 @@ namespace HololensHermes.Tests
             if (shouldThrow)
                 Assert.Throws<ArgumentException>(() => new PairingRegistry(username));
             else
-                Assert.DoesNotThrow(() => new PairingRegistry(username));
+                var ex = Record.Exception(() => new PairingRegistry(username));
+                Assert.Null(ex);
         }
 
         [Fact]
