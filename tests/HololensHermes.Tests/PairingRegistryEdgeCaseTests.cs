@@ -41,7 +41,7 @@ namespace HololensHermes.Tests
         {
             // PairingRegistry requires: length 5-32, ends with "bot" (case-insensitive),
             // only ASCII letters, digits, and underscores
-            bool shouldThrow;
+            bool shouldThrow = false;
             if (username == null || username.Length == 0)
                 shouldThrow = true;
             else if (username.Length < 5 || username.Length > 32)
@@ -60,7 +60,6 @@ namespace HololensHermes.Tests
                         break;
                     }
                 }
-                continue:;
             }
 
             if (shouldThrow)
