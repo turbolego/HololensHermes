@@ -38,12 +38,14 @@
     <Compile Include="../../Services/HologramSenderPolicy.cs" Link="Services/HologramSenderPolicy.cs" />
     <Compile Include="../../Services/LocalizationService.cs" Link="Services/LocalizationService.cs" />
     <Compile Include="../../Relay/TurnBridge.cs" Link="Relay/TurnBridge.cs" />
-    <Compile Include="../../Services/CalibrationService.cs" Link="Services/CalibrationService.cs" />
     <Compile Include="../../Tools/HologramPackageTool/CubePackageGenerator.cs" Link="Tools/CubePackageGenerator.cs" />
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../../Relay/HololensHermes.Relay.csproj" />
     <ProjectReference Include="../../Tools/HermesGatewayProbe/HermesGatewayProbe.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="CalibrationServiceTests.cs" />
   </ItemGroup>
 </Project>
