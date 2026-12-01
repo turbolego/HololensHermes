@@ -1,6 +1,7 @@
 param(
     [string]$TdRoot = (Join-Path $PSScriptRoot '..\.tdlib-build\td'),
-    [string]$VcpkgRoot = (Join-Path $PSScriptRoot '..\.tdlib-build\vcpkg')
+    [string]$VcpkgRoot = (Join-Path $PSScriptRoot '..\.tdlib-build\vcpkg'),
+    [string]$VcpkgUrl = 'https://github.com/microsoft/vcpkg-tool/releases/download/2026-03-04/vcpkg.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,12 +19,38 @@ function Assert-Revision([string]$Path, [string]$Revision) {
     }
 }
 
+function Download-With-Retry([string]$Url, [string]$Destination, [int]$MaxRetries = 3) {
+    $retryCount = 0
+    $success = $false
+    while (-not $success -and $retryCount -lt $MaxRetries) {
+        try {
+            Write-Host "Downloading $Url to $Destination (Attempt $($retryCount + 1))..."
+            Invoke-WebRequest -Uri $Url -OutFile $Destination -ErrorAction Stop
+            $success = $true
+            Write-Host "Download successful."
+        } catch {
+            $retryCount++
+            if ($retryCount -ge $MaxRetries) {
+                throw "Failed to download $Url after $MaxRetries attempts. Error: $_"
+            }
+            $wait = [math]::Pow(2, $retryCount)
+            Write-Warning "Download failed. Retrying in $wait seconds..."
+            Start-Sleep -Seconds $wait
+        }
+    }
+}
+
 Assert-Revision $TdRoot 'fb93d53452290a7d3baa471e0e527e2a81e3411d'
 Assert-Revision $VcpkgRoot 'c3867e714dd3a51c272826eea77267876517ed99'
 
 $env:VCPKG_DISABLE_METRICS = '1'
 $env:VCPKG_MAX_CONCURRENCY = '3'
 $env:CMAKE_BUILD_PARALLEL_LEVEL = '3'
+
+# Ensure vcpkg.exe exists or is downloaded
+if (-not (Test-Path (Join-Path $VcpkgRoot 'vcpkg.exe'))) {
+    Download-With-Retry -Url $VcpkgUrl -Destination (Join-Path $VcpkgRoot 'vcpkg.exe')
+}
 & "$VcpkgRoot\bootstrap-vcpkg.bat" -disableMetrics
 if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed.' }
 & "$VcpkgRoot\vcpkg.exe" install gperf:x86-windows openssl:x86-uwp zlib:x86-uwp --disable-metrics
