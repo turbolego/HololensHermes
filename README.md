@@ -142,6 +142,14 @@ when that path is accessible to Hermes. Adjust the path for the host OS and
 Docker volume, if applicable. This command does not send the file or configure
 Hermes; end-to-end Telegram delivery and headset rendering remain unverified.
 
+#### Hologram package skill
+
+`skills/hololens-hologram-package/` holds a Hermes skill for building and
+sending packages: the complete reader rule table
+(`references/glb-constraints.md`), a Python generator/validator that needs no
+.NET SDK (`scripts/hologram_pkg.py`), and a delivery checklist (trusted-bot
+sender gate, limits, renderer behavior).
+
 ### Legacy relay controls
 
 With a Bluetooth keyboard, press **F1** and enter an HTTPS relay base address
@@ -227,6 +235,7 @@ HololensHermes/
 ├── privacy/
 │   └── index.html              # Privacy policy (served via GitHub Pages)
 ├── Relay/                      # Non-production Telegram pairing relay prototype
+├── skills/hololens-hologram-package/ # Hermes skill: build + send hologram ZIPs
 ├── tests/HololensHermes.Tests/ # Cross-platform tests for platform-neutral logic
 ├── AGENT_INTERFACE_PLAN.md     # Remaining work and end-to-end acceptance criteria
 ├── Properties/
