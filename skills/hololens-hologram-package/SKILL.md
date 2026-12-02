@@ -74,3 +74,23 @@ on every rule and rejects the package otherwise.
   persistent anchors yet.
 - Keep models small (hundreds of triangles): the renderer is a flat-color
   triangle-list blit, not a full glTF engine.
+
+## Voice command loop (HoloLens 1)
+- **Inbound (voice command):** **F4** (or air-tap the *Voice* gesture)
+  records up to 30 s and sends an OGG/Opus 48 kHz mono voice note
+  (`telegram-<guid>.ogg`) to the selected bot. The app does not transcribe
+  it — the agent side must.
+- **Agent-side transcription:** download the voice note (Bot API `getFile` or
+  the message attachment) and transcribe it, e.g. with faster-whisper on the
+  gateway host (`tiny` int8 is a safe default; `base`/`small` are better and
+  download on first use). `ffmpeg` handles OGG→WAV if needed.
+- **Voice reply:** send a plain **text** message. The app auto-speaks
+  incoming text with the Windows system TTS
+  (`Windows.Media.SpeechSynthesis.SpeechSynthesizer` → `MediaPlayer`);
+  **Escape** cancels speech. Inbound TTS **audio files are NOT played** —
+  text is the voice-reply mechanism, so do not attach OGG/MP3 and expect it
+  to be heard on the headset.
+- **Hologram inside the loop:** send the text message (spoken) plus the ZIP
+  document (`MEDIA:`). A document message is never spoken (only text
+  messages are), so pair the two: the text announces the model, the ZIP
+  renders it ~1.35 m ahead. **F7** removes the newest model.
