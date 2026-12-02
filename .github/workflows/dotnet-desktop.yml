@@ -43,7 +43,7 @@ jobs:
           path: .tdlib-build/vcpkg
 
       - name: Cache TDLib x86
-        id: cache-tdlib
+        id: cache-tdlib-x86
         uses: actions/cache@v4
         with:
           path: .tdlib-build/lib/x86
