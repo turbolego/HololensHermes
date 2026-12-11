@@ -1,6 +1,8 @@
-# Builds a Store-signed .appxupload and submits it to the Microsoft Store.
+# Builds the Release UWP package. 'submit' publishes it to the Microsoft
+# Store; 'release-only' publishes a GitHub release without touching the
+# Store (no secrets required).
 #
-# Prerequisites (set up once):
+# Prerequisites (set up once, only for 'submit'):
 #   1. Register as a Windows developer in Partner Center
 #   2. Create/associate an Azure AD tenant with Partner Center
 #   3. Register a Microsoft Entra application and assign "Manager" role
@@ -13,10 +15,11 @@
 #   5. The app must already exist in Partner Center with at least one
 #      submission (even a draft with the correct package info).
 #
-# NOTE: Each 'submit' run auto-increments <Identity Version> in
-# Package.appxmanifest (4th segment stays 0, as the Store requires), commits
-# the bump back to the repo after a successful submission, and creates a
-# GitHub release tagged v<version> with the package attached.
+# NOTE: 'release-only' and 'submit' runs auto-increment <Identity Version> in
+# Package.appxmanifest (4th segment stays 0, as the Store requires), commit
+# the bump back to the repo, and create a GitHub release tagged v<version>
+# with the sideloadable .msix attached and a direct download link in the
+# description. 'package-only' builds and uploads the artifact only.
 #
 # See: https://learn.microsoft.com/windows/apps/publish/msstore-dev-cli/github-actions
 #
@@ -36,6 +39,7 @@ on:
         type: choice
         options:
           - package-only   # Build + validate, upload artifact only
+          - release-only   # Build + create GitHub release (no Store submit, no secrets)
           - submit         # Build + validate + publish to Store + create GitHub release
 
 jobs:
@@ -147,13 +151,13 @@ jobs:
             -FilePath "${{ github.workspace }}\HololensHermes_TemporaryKey.pfx" `
             -Password $pwd
 
-      # ── Auto-increment package version (submit runs only) ───────────
+      # ── Auto-increment package version (release/submit runs only) ────
       # Microsoft Store requires the 4th segment (revision) to be 0.
       # The bump is applied to the working tree BEFORE the build so the
       # package carries the new version; it is committed back to the repo
-      # after a successful Store submission (see 'Commit version bump').
+      # after a successful run (see 'Commit version bump').
       - name: Auto-increment package version
-        if: github.event.inputs.action == 'submit'
+        if: github.event.inputs.action != 'package-only'
         shell: pwsh
         run: |
           $manifestPath = "${{ github.workspace }}\Package.appxmanifest"
@@ -295,17 +299,19 @@ jobs:
           Write-Host "Using explicit Store AppId from STORE_APP_ID secret."
           msstore publish "$msixUpload" --appId "$env:STORE_APP_ID" --verbose
 
-      # ── Persist the version bump (only after a successful submit) ────
-      # Commit Package.appxmanifest back to master so the repo always matches
-      # the last Store-submitted version and the next run increments above it.
+      # ── Persist the version bump (release/submit runs only) ─────────
+      # Commit Package.appxmanifest back to the branch so the repo always
+      # matches the last released version and the next run increments above it.
       - name: Commit version bump
-        if: github.event.inputs.action == 'submit'
+        if: github.event.inputs.action != 'package-only'
         shell: pwsh
+        env:
+          ACTION: ${{ github.event.inputs.action }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add Package.appxmanifest
-          git commit -m "chore: bump version to $env:NEXT_VERSION for Store submission [skip ci]" -q
+          git commit -m "chore: bump version to $env:NEXT_VERSION for release $env:ACTION [skip ci]" -q
           git push origin HEAD:${{ github.ref_name }}
           Write-Host "Committed and pushed Package.appxmanifest (v$env:NEXT_VERSION)"
 
@@ -315,10 +321,11 @@ jobs:
       # package is .msix (the _Test build output), not .appx; the
       # .msixupload remains for Microsoft Store submission only.
       - name: Create GitHub release
-        if: github.event.inputs.action == 'submit'
+        if: github.event.inputs.action != 'package-only'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ github.event.inputs.action }}
         run: |
           $tag = "v$env:NEXT_VERSION"
           # Locate the main app's sideloadable package by name prefix so
@@ -331,8 +338,13 @@ jobs:
             Select-Object -First 1
           if (-not $pkg) { throw "No sideloadable .msix found in AppPackages/." }
           $downloadUrl = "https://github.com/${{ github.repository }}/releases/download/$tag/$($pkg.Name)"
+          $firstLine = if ($env:ACTION -eq 'submit') {
+            "Store submission of version $env:NEXT_VERSION."
+          } else {
+            "GitHub release of version $env:NEXT_VERSION (sideload; not submitted to the Microsoft Store)."
+          }
           $releaseNotes = @(
-            "Store submission of version $env:NEXT_VERSION.",
+            $firstLine,
             "",
             "Direct sideload download: [$($pkg.Name)]($downloadUrl)"
           ) -join "`n"
