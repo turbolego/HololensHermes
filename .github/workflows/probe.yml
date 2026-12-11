@@ -35,5 +35,5 @@ jobs:
       - name: Build probe (CS errors = the data)
         shell: powershell
         run: |
-          & msbuild Probe\Probe.csproj /restore /m /p:Configuration=Debug /v:m
+          & msbuild HololensHermes.csproj /restore /m /p:Configuration=Debug /p:EnableTdLib=false /p:ApiProbe=true /v:m
           "probe exit: $LASTEXITCODE"
