@@ -310,8 +310,10 @@ jobs:
           Write-Host "Committed and pushed Package.appxmanifest (v$env:NEXT_VERSION)"
 
       # ── Create GitHub release (only after a successful submit) ───────
-      # Attach a sideloadable .appx artifact for GitHub releases.
-      # The .appxupload remains for Microsoft Store submission only.
+      # Attach the sideloadable main package for GitHub releases.
+      # HololensHermes is a .NET Native UWP app, so the installable
+      # package is .msix (the _Test build output), not .appx; the
+      # .msixupload remains for Microsoft Store submission only.
       - name: Create GitHub release
         if: github.event.inputs.action == 'submit'
         shell: pwsh
@@ -319,15 +321,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "v$env:NEXT_VERSION"
-          # Locate the main app's sideloadable .appx (not a dependency package).
-          # With native dependencies it lives under AppPackages/<app>_<v>_<plat>\Dependencies\;
-          # without, next to the .appxupload. Match by the app name prefix either way.
+          # Locate the main app's sideloadable package by name prefix so
+          # dependency packages (Microsoft.NET.Native.*.appx) are never
+          # picked.
           $pkg = Get-ChildItem -Path "${{ github.workspace }}\AppPackages" `
-            -Recurse -Filter "*.appx" |
+            -Recurse -Filter "*.msix" |
             Where-Object { $_.Name -like "HololensHermes_*" } |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
-          if (-not $pkg) { throw "No sideloadable .appx found in AppPackages/." }
+          if (-not $pkg) { throw "No sideloadable .msix found in AppPackages/." }
           $downloadUrl = "https://github.com/${{ github.repository }}/releases/download/$tag/$($pkg.Name)"
           $releaseNotes = @(
             "Store submission of version $env:NEXT_VERSION.",
