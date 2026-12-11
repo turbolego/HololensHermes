@@ -299,6 +299,8 @@ jobs:
           Write-Host "Committed and pushed Package.appxmanifest (v$env:NEXT_VERSION)"
 
       # ── Create GitHub release (only after a successful submit) ───────
+      # Attach a sideloadable .appx artifact for GitHub releases.
+      # The .appxupload remains for Microsoft Store submission only.
       - name: Create GitHub release
         if: github.event.inputs.action == 'submit'
         shell: pwsh
@@ -306,15 +308,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "v$env:NEXT_VERSION"
+          # Locate the main app's sideloadable .appx (not a dependency package).
+          # With native dependencies it lives under AppPackages/<app>_<v>_<plat>\Dependencies\;
+          # without, next to the .appxupload. Match by the app name prefix either way.
           $pkg = Get-ChildItem -Path "${{ github.workspace }}\AppPackages" `
-            -Recurse -Filter "*.appxupload" |
+            -Recurse -Filter "*.appx" |
+            Where-Object { $_.Name -like "HololensHermes_*" } |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
+          if (-not $pkg) { throw "No sideloadable .appx found in AppPackages/." }
+          $downloadUrl = "https://github.com/${{ github.repository }}/releases/download/$tag/$($pkg.Name)"
+          $releaseNotes = @(
+            "Store submission of version $env:NEXT_VERSION.",
+            "",
+            "Direct sideload download: [$($pkg.Name)]($downloadUrl)"
+          ) -join "`n"
           Write-Host "Creating release $tag with package: $($pkg.Name)"
           $bumpSha = git rev-parse HEAD
           gh release create $tag `
             --title "HololensHermes $tag" `
-            --notes "Store submission of version $env:NEXT_VERSION." `
+            --notes $releaseNotes `
             --target $bumpSha `
             "$($pkg.FullName)"
           Write-Host "Release $tag created: https://github.com/turbolego/HololensHermes/releases/tag/$tag"
