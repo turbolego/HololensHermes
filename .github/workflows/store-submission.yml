@@ -71,6 +71,16 @@ jobs:
           ref: c3867e714dd3a51c272826eea77267876517ed99
           path: .tdlib-build/vcpkg
 
+      # Cached x86 TDLib output (the 5 files MSBuild consumes).
+      - name: Cache TDLib x86
+        id: cache-tdlib-x86
+        uses: actions/cache@v4
+        with:
+          path: .tdlib-build/lib/x86
+          key: tdlib-x86-fb93d53452290a7d3baa471e0e527e2a81e3411d-${{ runner.os }}
+          restore-keys: |
+            tdlib-x86-
+
       - name: Validate Store submission secrets
         if: github.event.inputs.action == 'submit'
         shell: pwsh
@@ -115,6 +125,7 @@ jobs:
           if ($LASTEXITCODE -notin @(0, 3010)) { exit $LASTEXITCODE }
 
       - name: Build TDLib x86
+        if: steps.cache-tdlib-x86.outputs.cache-hit != 'true'
         shell: powershell
         run: .\scripts\prepare-tdlib.ps1
 
