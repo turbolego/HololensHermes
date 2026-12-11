@@ -128,7 +128,6 @@
     <Compile Include="Services\SpatialMappingService.cs" />
     <Compile Include="Services\AnchorStoreService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
-    <Compile Include="Probe\Probe.cs" Condition="'$(ApiProbe)' == 'true'" />
   </ItemGroup>
 
   <ItemGroup>
