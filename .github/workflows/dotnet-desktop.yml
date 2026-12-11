@@ -72,7 +72,10 @@ jobs:
           if ($LASTEXITCODE -notin @(0, 3010)) { exit $LASTEXITCODE }
 
       - name: Build TDLib x86
-        if: steps.cache-tdlib.outputs.cache-hit != 'true'
+        # Use the cached TDLib x86 output when present; only rebuild when the
+        # lib cache is cold (also covers a source-only cache hit with an
+        # evicted lib cache).
+        if: steps.cache-tdlib-x86.outputs.cache-hit != 'true'
         shell: powershell
         run: .\scripts\prepare-tdlib.ps1
 

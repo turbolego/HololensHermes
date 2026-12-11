@@ -71,6 +71,16 @@ jobs:
           ref: c3867e714dd3a51c272826eea77267876517ed99
           path: .tdlib-build/vcpkg
 
+      # Cached x86 TDLib output (the 5 files MSBuild consumes).
+      - name: Cache TDLib x86
+        id: cache-tdlib-x86
+        uses: actions/cache@v4
+        with:
+          path: .tdlib-build/lib/x86
+          key: tdlib-x86-fb93d53452290a7d3baa471e0e527e2a81e3411d-${{ runner.os }}
+          restore-keys: |
+            tdlib-x86-
+
       - name: Validate Store submission secrets
         if: github.event.inputs.action == 'submit'
         shell: pwsh
@@ -115,6 +125,7 @@ jobs:
           if ($LASTEXITCODE -notin @(0, 3010)) { exit $LASTEXITCODE }
 
       - name: Build TDLib x86
+        if: steps.cache-tdlib-x86.outputs.cache-hit != 'true'
         shell: powershell
         run: .\scripts\prepare-tdlib.ps1
 
@@ -299,6 +310,10 @@ jobs:
           Write-Host "Committed and pushed Package.appxmanifest (v$env:NEXT_VERSION)"
 
       # ── Create GitHub release (only after a successful submit) ───────
+      # Attach the sideloadable main package for GitHub releases.
+      # HololensHermes is a .NET Native UWP app, so the installable
+      # package is .msix (the _Test build output), not .appx; the
+      # .msixupload remains for Microsoft Store submission only.
       - name: Create GitHub release
         if: github.event.inputs.action == 'submit'
         shell: pwsh
@@ -306,15 +321,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "v$env:NEXT_VERSION"
+          # Locate the main app's sideloadable package by name prefix so
+          # dependency packages (Microsoft.NET.Native.*.appx) are never
+          # picked.
           $pkg = Get-ChildItem -Path "${{ github.workspace }}\AppPackages" `
-            -Recurse -Filter "*.appxupload" |
+            -Recurse -Filter "*.msix" |
+            Where-Object { $_.Name -like "HololensHermes_*" } |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
+          if (-not $pkg) { throw "No sideloadable .msix found in AppPackages/." }
+          $downloadUrl = "https://github.com/${{ github.repository }}/releases/download/$tag/$($pkg.Name)"
+          $releaseNotes = @(
+            "Store submission of version $env:NEXT_VERSION.",
+            "",
+            "Direct sideload download: [$($pkg.Name)]($downloadUrl)"
+          ) -join "`n"
           Write-Host "Creating release $tag with package: $($pkg.Name)"
           $bumpSha = git rev-parse HEAD
           gh release create $tag `
             --title "HololensHermes $tag" `
-            --notes "Store submission of version $env:NEXT_VERSION." `
+            --notes $releaseNotes `
             --target $bumpSha `
             "$($pkg.FullName)"
           Write-Host "Release $tag created: https://github.com/turbolego/HololensHermes/releases/tag/$tag"
