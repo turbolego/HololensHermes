@@ -1,8 +1,7 @@
-# One-shot UWP API surface probe (compile-only, manual dispatch).
-# Same build path as dotnet.yml (cached TDLib) plus /p:ApiProbe=true, which
-# adds Probe\Probe.cs. The build's CS errors name exactly which candidate
-# UWP APIs exist in the 19041 reference assemblies — that is the data.
-name: UWP API probe
+# UWP HoloLens input panel probe (Input Pane API)
+# Build fails with exactly the CS errors that name which candidate APIs
+# don't exist in the 19041 UWP reference assemblies — that is the data.
+name: UWP HoloLens input panel probe (Input Pane API)
 
 on:
   workflow_dispatch:
@@ -15,43 +14,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Cache TDLib & build tools
-        uses: actions/cache@v4
-        id: cache-tdlib
-        with:
-          path: .tdlib-build
-          key: ${{ runner.os }}-tdlib-${{ hashFiles('.tdlib-build/td/.git/HEAD', '.tdlib-build/vcpkg/.git/HEAD') }}
-
-      - name: Checkout TDLib
-        uses: actions/checkout@v7
-        if: steps.cache-tdlib.outputs.cache-hit != 'true'
-        with:
-          repository: tdlib/td
-          ref: fb93d53452290a7d3baa471e0e527e2a81e3411d
-          path: .tdlib-build/td
-
-      - name: Checkout vcpkg
-        uses: actions/checkout@v7
-        if: steps.cache-tdlib.outputs.cache-hit != 'true'
-        with:
-          repository: microsoft/vcpkg
-          ref: c3867e714dd3a51c272826eea77267876517ed99
-          path: .tdlib-build/vcpkg
-
-      - name: Cache TDLib x86
-        id: cache-tdlib-x86
-        uses: actions/cache@v4
-        with:
-          path: .tdlib-build/lib/x86
-          key: tdlib-x86-fb93d53452290a7d3baa471e0e527e2a81e3411d-${{ runner.os }}
-          restore-keys: |
-            tdlib-x86-
-
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v3
-
-      - name: NuGet restore
-        run: nuget restore HololensHermes.sln
 
       - name: Install Windows 10 SDK 19041 and UWP MSBuild tools
         shell: powershell
@@ -68,13 +32,8 @@ jobs:
             --quiet --norestart --force
           if ($LASTEXITCODE -notin @(0, 3010)) { exit $LASTEXITCODE }
 
-      - name: Build TDLib x86
-        if: steps.cache-tdlib-x86.outputs.cache-hit != 'true'
-        shell: powershell
-        run: .\scripts\prepare-tdlib.ps1
-
       - name: Build probe (CS errors = the data)
         shell: powershell
         run: |
-          & msbuild HololensHermes.csproj /restore /m /p:Configuration=Debug /p:ApiProbe=true /v:m
+          & msbuild HololensHermes.csproj /restore /m /p:Configuration=Debug /p:EnableTdLib=false /p:ApiProbe=true /v:m
           "probe exit: $LASTEXITCODE"
