@@ -53,6 +53,7 @@ namespace HololensHermes
         private readonly ConcurrentQueue<bool> pendingHologramRemovals = new ConcurrentQueue<bool>();
 #if TDLIB
         private TelegramConversationController conversationController;
+        private HoloTextEntryPanel textEntryPanel;
 #else
         private ConversationController conversationController;
 #endif
@@ -159,11 +160,22 @@ namespace HololensHermes
             hologramModelRenderer = new HologramModelRenderer(deviceResources);
             conversationSpeechService = new GuidanceFeedbackService();
 #if TDLIB
+            textEntryPanel = new HoloTextEntryPanel();
+            textEntryPanel.CharacterReceived += code => HandleConversationCharacter(code);
+            textEntryPanel.KeyPressed += key => HandleConversationKey(key);
             conversationController = new TelegramConversationController(ShowConversationText, ShowTelegramConversation,
                 (bytes, caption, cancellationToken) => conversationPanelRenderer.SetImageAsync(bytes, cancellationToken, caption),
                 package => pendingHologramPackages.Enqueue(package),
                 () => pendingHologramRemovals.Enqueue(true),
-                conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService());
+                conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService(),
+                (editing, text) =>
+                {
+                    // Show the HoloLens input panel (on-screen keyboard) while
+                    // the conversation waits for typed input (settings, API
+                    // ID/hash, password, chat selection, compose).
+                    if (editing) textEntryPanel.Show(text);
+                    else textEntryPanel.Hide();
+                });
 #else
             conversationController = new ConversationController(ShowConversationText, new MediaCaptureService(),
                 (address, token) => new TelegramService(address, token), conversationSpeechService.SpeakAsync,

@@ -72,12 +72,14 @@ namespace HololensHermes.Services
         private Mode settingsOriginMode;
         private string settingsOriginInput;
         private Mode confirmationReturnMode;
+        private readonly Action<bool, string> editingChanged;
 
         public TelegramConversationController(Action<string> show,
             Action<string, string, IList<TelegramMessagePreview>> showConversation,
             Func<byte[], string, CancellationToken, Task> showImage, Action<HologramPackage> showHologram,
             Action removeLatestHologram, Func<string, Task> speak, Action stopSpeech,
-            MediaCaptureService capture)
+            MediaCaptureService capture,
+            Action<bool, string> editingChanged = null)
         {
             this.show = show ?? throw new ArgumentNullException("show");
             this.showConversation = showConversation ?? throw new ArgumentNullException("showConversation");
@@ -87,6 +89,7 @@ namespace HololensHermes.Services
             this.speak = speak ?? throw new ArgumentNullException("speak");
             this.stopSpeech = stopSpeech ?? throw new ArgumentNullException("stopSpeech");
             this.capture = capture ?? throw new ArgumentNullException("capture");
+            this.editingChanged = editingChanged;
             try
             {
                 var credentials = credentialsStore.Load();
@@ -95,11 +98,29 @@ namespace HololensHermes.Services
             }
             catch (Exception ex)
             {
-                mode = Mode.ApiId;
+                SetMode(Mode.ApiId);
                 Debug.WriteLine("Saved Telegram app credentials could not be loaded: " + ex.GetType().Name);
                 show("Saved Telegram app credentials could not be loaded (" + ex.GetType().Name + ").\n" +
                     "Enter your Telegram application API ID from my.telegram.org:");
             }
+            NotifyEditingState();
+        }
+
+        /// <summary>
+        /// Changes the state machine's mode and notifies the host of any
+        /// editing-state transition (text-entry modes drive the HoloLens
+        /// input panel).
+        /// </summary>
+        private void SetMode(Mode next)
+        {
+            if (next == mode) return;
+            mode = next;
+            NotifyEditingState();
+        }
+
+        private void NotifyEditingState()
+        {
+            editingChanged?.Invoke(IsEditing(), input.ToString());
         }
 
         public void KeyDown(ConversationKey key)
@@ -118,7 +139,7 @@ namespace HololensHermes.Services
                     RestoreSettingsOrigin();
                 else if (mode == Mode.SettingsChangeConfirm)
                 {
-                    mode = Mode.Settings;
+                    SetMode(Mode.Settings);
                     ShowSettings();
                 }
                 else if (mode == Mode.LogoutConfirm)
@@ -129,7 +150,7 @@ namespace HololensHermes.Services
                 else if (mode == Mode.Compose)
                 {
                     input.Clear();
-                    mode = Mode.Viewing;
+                    SetMode(Mode.Viewing);
                     ShowConversation();
                 }
                 return;
@@ -164,7 +185,7 @@ namespace HololensHermes.Services
             }
             else if (key == ConversationKey.Configure && mode == Mode.Viewing)
             {
-                mode = Mode.LogoutConfirm;
+                SetMode(Mode.LogoutConfirm);
                 confirmationReturnMode = Mode.Viewing;
                 ShowLogoutConfirmation();
             }
@@ -250,7 +271,7 @@ namespace HololensHermes.Services
             catch (Exception ex)
             {
                 updateFailed = true;
-                mode = Mode.Busy;
+                SetMode(Mode.Busy);
                 ReportError("Telegram update loop failed; restart the app", ex);
             }
         }
@@ -258,7 +279,7 @@ namespace HololensHermes.Services
         private async void RecoverUpdates()
         {
             processingAuthorization = true;
-            mode = Mode.Authorizing;
+            SetMode(Mode.Authorizing);
             show("Telegram updates were lost; refreshing the session and chat list.");
             try
             {
@@ -274,7 +295,7 @@ namespace HololensHermes.Services
                 if (!disposed)
                 {
                     updateFailed = true;
-                    mode = Mode.Busy;
+                    SetMode(Mode.Busy);
                     ReportError("Telegram could not refresh; restart the app", ex);
                 }
                 processingAuthorization = false;
@@ -327,7 +348,7 @@ namespace HololensHermes.Services
             settingsOriginMode = mode;
             settingsOriginInput = input.ToString();
             input.Clear();
-            mode = Mode.Settings;
+            SetMode(Mode.Settings);
             ShowSettings();
         }
 
@@ -378,7 +399,7 @@ namespace HololensHermes.Services
             ResetTelegramSessionState();
             apiId = 0;
             input.Clear();
-            mode = Mode.ApiId;
+            SetMode(Mode.ApiId);
             ShowInput();
         }
 
@@ -415,13 +436,13 @@ namespace HololensHermes.Services
                 client = newClient;
                 authorization = newAuthorization;
                 telegramReady = false;
-                mode = Mode.Authorizing;
+                SetMode(Mode.Authorizing);
                 show("Connecting to Telegram...");
             }
             catch (Exception ex)
             {
                 if (newClient != null) newClient.Dispose();
-                mode = Mode.ApiId;
+                SetMode(Mode.ApiId);
                 ReportError("Telegram could not start", ex);
             }
         }
@@ -479,7 +500,7 @@ namespace HololensHermes.Services
 
             if (errors.Count != 0)
             {
-                mode = Mode.LogoutConfirm;
+                SetMode(Mode.LogoutConfirm);
                 ReportError("Telegram signed out, but saved credentials or local session data could not be fully removed",
                     errors.Count == 1 ? errors[0] : new AggregateException(errors));
                 return;
@@ -487,7 +508,7 @@ namespace HololensHermes.Services
 
             apiId = 0;
             input.Clear();
-            mode = Mode.ApiId;
+            SetMode(Mode.ApiId);
             show("Signed out. Saved Telegram app credentials and local session data were removed.\n" +
                 "Enter a new Telegram application API ID to continue.");
         }
@@ -520,7 +541,7 @@ namespace HololensHermes.Services
                 }
                 apiId = parsed;
                 input.Clear();
-                mode = Mode.ApiHash;
+                SetMode(Mode.ApiHash);
                 ShowInput();
             }
             else if (mode == Mode.ApiHash)
@@ -535,7 +556,7 @@ namespace HololensHermes.Services
                 }
                 catch (ArgumentException ex)
                 {
-                    mode = Mode.ApiHash;
+                    SetMode(Mode.ApiHash);
                     show(ex.Message + "\nEnter your Telegram API hash:");
                     return;
                 }
@@ -546,7 +567,7 @@ namespace HololensHermes.Services
                 }
                 catch (Exception ex)
                 {
-                    mode = Mode.ApiId;
+                    SetMode(Mode.ApiId);
                     apiId = 0;
                     ReportError("Telegram app credentials could not be saved", ex);
                     return;
@@ -559,13 +580,13 @@ namespace HololensHermes.Services
                 input.Clear();
                 if (selection == "1")
                 {
-                    mode = Mode.SettingsChangeConfirm;
+                    SetMode(Mode.SettingsChangeConfirm);
                     show("Changing the API ID/hash closes the current Telegram client. Your local session data is kept.\nPress Enter to continue or Escape to cancel.");
                 }
                 else if (selection == "2")
                 {
                     confirmationReturnMode = Mode.Settings;
-                    mode = Mode.LogoutConfirm;
+                    SetMode(Mode.LogoutConfirm);
                     ShowLogoutConfirmation();
                 }
                 else
@@ -586,7 +607,7 @@ namespace HololensHermes.Services
                     try
                     {
                         await authorization.SubmitPasswordAsync(password);
-                        if (!disposed) { mode = Mode.Authorizing; show("Checking Telegram password..."); }
+                        if (!disposed) { SetMode(Mode.Authorizing); show("Checking Telegram password..."); }
                     }
                     finally { processingAuthorization = false; }
                 }, Mode.Password);
@@ -610,7 +631,7 @@ namespace HololensHermes.Services
             else if (mode == Mode.Viewing)
             {
                 input.Clear();
-                mode = Mode.Compose;
+                SetMode(Mode.Compose);
                 ShowInput();
             }
             else if (mode == Mode.Compose)
@@ -629,7 +650,7 @@ namespace HololensHermes.Services
                         }
                     });
                     if (disposed) return;
-                    mode = Mode.Viewing;
+                    SetMode(Mode.Viewing);
                     AddMessage(sent, false);
                     ShowConversation();
                 }, Mode.Viewing);
@@ -645,7 +666,7 @@ namespace HololensHermes.Services
                 if (disposed) return;
                 if (result.Stage == TelegramAuthorizationStage.WaitingForQrScan)
                 {
-                    mode = Mode.Authorizing;
+                    SetMode(Mode.Authorizing);
                     show("Scan this QR code from Telegram Settings > Devices > Link Desktop Device.");
                     var image = await TelegramQrCode.EncodeAsync(result.QrLink);
                     if (!disposed) await showImage(image,
@@ -654,7 +675,7 @@ namespace HololensHermes.Services
                 else if (result.Stage == TelegramAuthorizationStage.WaitingForPassword)
                 {
                     input.Clear();
-                    mode = Mode.Password;
+                    SetMode(Mode.Password);
                     ShowInput();
                 }
                 else if (result.Stage == TelegramAuthorizationStage.Ready)
@@ -680,7 +701,7 @@ namespace HololensHermes.Services
 
         private async Task RefreshChatsAsync()
         {
-            mode = Mode.Busy;
+            SetMode(Mode.Busy);
             show("Loading Telegram chats...");
             try
             {
@@ -704,7 +725,7 @@ namespace HololensHermes.Services
             sendTracker.Clear();
             lastPhoto = null;
             lastPhotoMessageId = 0;
-            mode = Mode.Chats;
+            SetMode(Mode.Chats);
             ShowInput();
         }
 
@@ -744,7 +765,7 @@ namespace HololensHermes.Services
             if (disposed) return;
             foreach (var message in history.MessagesValue)
                 if (message != null) AddMessage(message, false);
-            mode = Mode.Viewing;
+            SetMode(Mode.Viewing);
             ShowConversation();
             var latestModel = OrderedMessages().Where(item => !item.IsOutgoing && IsHologramDocument(item))
                 .Where(IsTrustedHologramMessage)
@@ -1049,13 +1070,13 @@ namespace HololensHermes.Services
 
         private async void StartOperation(Func<Task> operation, Mode failureMode)
         {
-            mode = Mode.Busy;
+            SetMode(Mode.Busy);
             try { await operation(); }
             catch (Exception ex)
             {
                 if (!disposed)
                 {
-                    mode = failureMode;
+                    SetMode(failureMode);
                     if (ex is OperationCanceledException) show("Capture cancelled.");
                     else ReportError("Telegram operation failed", ex);
                 }
@@ -1108,7 +1129,7 @@ namespace HololensHermes.Services
                 if (disposed) return;
                 if (message.SendingState == null) await file.DeleteAsync();
                 else uploads[Tuple.Create(message.ChatId, message.Id)] = file;
-                mode = Mode.Viewing;
+                SetMode(Mode.Viewing);
                 AddMessage(message, false);
                 ShowConversation();
             }
@@ -1147,7 +1168,7 @@ namespace HololensHermes.Services
             var bytes = await DownloadFileBytesAsync(size.Photo.Id, TelegramService.MaxReplyImageBytes);
             if (disposed) return;
             await showImage(bytes, null, CancellationToken.None);
-            if (!disposed) { mode = Mode.Viewing; showingImage = true; }
+            if (!disposed) { SetMode(Mode.Viewing); showingImage = true; }
         }
 
         private async Task<byte[]> DownloadFileBytesAsync(int fileId, int maxBytes)

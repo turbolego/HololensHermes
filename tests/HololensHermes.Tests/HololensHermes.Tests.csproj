@@ -33,6 +33,7 @@
     <Compile Include="../../Services/TelegramVoiceEncoder.cs" Link="Services/TelegramVoiceEncoder.cs" />
     <Compile Include="../../Services/TelegramSendTracker.cs" Link="Services/TelegramSendTracker.cs" />
     <Compile Include="../../Services/TelegramApiCredentials.cs" Link="Services/TelegramApiCredentials.cs" />
+    <Compile Include="../../Services/TextEntryDelta.cs" Link="Services/TextEntryDelta.cs" />
     <Compile Include="../../Models/HologramPackage.cs" Link="Models/HologramPackage.cs" />
     <Compile Include="../../Services/HologramPackageReader.cs" Link="Services/HologramPackageReader.cs" />
     <Compile Include="../../Services/HologramSenderPolicy.cs" Link="Services/HologramSenderPolicy.cs" />

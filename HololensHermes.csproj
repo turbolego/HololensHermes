@@ -120,6 +120,8 @@
     <Compile Include="Services\TelegramVoiceEncoder.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TelegramSendTracker.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TelegramConversationController.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TextEntryDelta.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\HoloTextEntryPanel.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\FloorPlanService.cs" />
     <Compile Include="Services\GuidanceFeedbackService.cs" />
     <Compile Include="Services\HologramPackageReader.cs" />
