@@ -49,6 +49,7 @@ namespace HololensHermes.Services
         private readonly Queue<TdApi.Message> pendingHologramDownloads = new Queue<TdApi.Message>();
         private readonly HashSet<Tuple<long, long>> failedPhotoThumbnails = new HashSet<Tuple<long, long>>();
         private readonly TelegramSendTracker sendTracker = new TelegramSendTracker();
+        private readonly object chatLoadDiagnosticLock = new object();
         private TdLibClient client;
         private TelegramAuthorization authorization;
         private Mode mode = Mode.ApiId;
@@ -703,30 +704,69 @@ namespace HololensHermes.Services
         {
             SetMode(Mode.Busy);
             show("Loading Telegram chats...");
+            WriteChatLoadDiagnostic("RefreshChats started");
             try
             {
-                await client.SendAsync(new TdApi.LoadChats(new TdApi.ChatListMain(), 30));
+                WriteChatLoadDiagnostic("LoadChats request");
+                try
+                {
+                    await client.SendAsync(new TdApi.LoadChats(new TdApi.ChatListMain(), 30));
+                    WriteChatLoadDiagnostic("LoadChats completed");
+                }
+                catch (TdLibException ex) when (ex.Code == 404)
+                {
+                    WriteChatLoadDiagnostic("LoadChats returned 404; continuing");
+                }
+                WriteChatLoadDiagnostic("GetChats request");
+                var result = (TdApi.Chats)await client.SendAsync(new TdApi.GetChats(new TdApi.ChatListMain(), 30));
+                WriteChatLoadDiagnostic("GetChats completed; chat count " + result.ChatIds.Count);
+                var loaded = new List<TdApi.Chat>();
+                int index = 0;
+                foreach (var id in result.ChatIds)
+                {
+                    index++;
+                    WriteChatLoadDiagnostic("GetChat " + index + "/" + result.ChatIds.Count + " request");
+                    loaded.Add((TdApi.Chat)await client.SendAsync(new TdApi.GetChat(id)));
+                    WriteChatLoadDiagnostic("GetChat " + index + "/" + result.ChatIds.Count + " completed");
+                }
+                if (disposed) return;
+                WriteChatLoadDiagnostic("Applying loaded chats");
+                chats.Clear();
+                chats.AddRange(loaded);
+                chatId = 0;
+                selectedBotUserId = 0;
+                client.SelectChat(0);
+                messages.Clear();
+                ClearHologramDownloadState();
+                photoThumbnails.Clear();
+                failedPhotoThumbnails.Clear();
+                sendTracker.Clear();
+                lastPhoto = null;
+                lastPhotoMessageId = 0;
+                SetMode(Mode.Chats);
+                ShowInput();
+                WriteChatLoadDiagnostic("RefreshChats completed");
             }
-            catch (TdLibException ex) when (ex.Code == 404) { }
-            var result = (TdApi.Chats)await client.SendAsync(new TdApi.GetChats(new TdApi.ChatListMain(), 30));
-            var loaded = new List<TdApi.Chat>();
-            foreach (var id in result.ChatIds)
-                loaded.Add((TdApi.Chat)await client.SendAsync(new TdApi.GetChat(id)));
-            if (disposed) return;
-            chats.Clear();
-            chats.AddRange(loaded);
-            chatId = 0;
-            selectedBotUserId = 0;
-            client.SelectChat(0);
-            messages.Clear();
-            ClearHologramDownloadState();
-            photoThumbnails.Clear();
-            failedPhotoThumbnails.Clear();
-            sendTracker.Clear();
-            lastPhoto = null;
-            lastPhotoMessageId = 0;
-            SetMode(Mode.Chats);
-            ShowInput();
+            catch (Exception ex)
+            {
+                WriteChatLoadDiagnostic("RefreshChats failed: " + ex.GetType().Name +
+                    ", HRESULT 0x" + ex.HResult.ToString("X8"));
+                throw;
+            }
+        }
+
+        private void WriteChatLoadDiagnostic(string stage)
+        {
+            try
+            {
+                var path = Path.Combine(ApplicationData.Current.LocalFolder.Path, "telegram-chat-load.log");
+                lock (chatLoadDiagnosticLock)
+                    File.AppendAllText(path, DateTime.UtcNow.ToString("O") + " " + stage + Environment.NewLine);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Chat-load diagnostic could not be written: " + ex);
+            }
         }
 
         private async Task OpenChatAsync(TdApi.Chat chat)
@@ -1197,10 +1237,23 @@ namespace HololensHermes.Services
 
         private void ReportError(string message, Exception ex)
         {
-            Debug.WriteLine(message + ": " + ex.GetType().Name);
+            Debug.WriteLine(message + ": " + ex);
             var telegramError = ex as TdLibException;
-            show(message + (telegramError == null ? " (" + ex.GetType().Name + ")." : " (code " + telegramError.Code + ").") +
-                (ex is TimeoutException ? " The request may still have been processed." : ""));
+            string detail;
+            if (telegramError != null)
+                detail = " (code " + telegramError.Code + ").";
+            else
+            {
+                var cause = ex;
+                while (cause.InnerException != null) cause = cause.InnerException;
+                var description = cause.Message;
+                if (string.IsNullOrWhiteSpace(description)) description = "No additional details.";
+                description = description.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (description.Length > 180) description = description.Substring(0, 177) + "...";
+                detail = " (" + cause.GetType().Name + ", HRESULT 0x" +
+                    cause.HResult.ToString("X8") + "): " + description + ".";
+            }
+            show(message + detail + (ex is TimeoutException ? " The request may still have been processed." : ""));
         }
 
         public void Cancel()
