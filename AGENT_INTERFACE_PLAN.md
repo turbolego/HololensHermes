@@ -69,6 +69,16 @@ Those pieces are not yet connected into a working Hermes agent interface:
 - The TDLib client has keyboard and gaze/air-tap controls, a holographic
   panel, media capture, speech, and selected-chat updates. These paths have
   not been verified against a real Telegram account or HoloLens hardware.
+- Text entry for settings (API ID/hash, password, chat selection, compose)
+  is relayed through `HoloTextEntryPanel`, which hosts a XamlRoot with a
+  hidden 1x1 TextBox on the app's CoreWindow. The HoloLens input panel
+  (system on-screen keyboard) is shown while the conversation state machine
+  is in a text-entry mode and dismissed otherwise; typed characters and
+  Enter/Escape are forwarded to the existing `HandleConversationKey` /
+  `HandleConversationCharacter` pipeline, and the box text is kept in sync
+  with the controller's input buffer. The diff logic lives in
+  `TextEntryDelta` (UWP-free, covered by `TextEntryDeltaTests`). On-device
+  panel behavior is not yet verified on HoloLens hardware.
 - Incoming ZIP hologram documents are bounded and validated before rendering.
   The receiver imports only incoming documents whose sender is the bot user
   for the selected private chat; the SHA-256 checksum is an integrity check,
