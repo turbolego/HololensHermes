@@ -160,3 +160,4 @@ namespace HololensHermes.Services
                 KeyPressed?.Invoke(key);
         }
     }
+}
