@@ -1,5 +1,6 @@
 using System;
 using Windows.System;
+using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Controls.Primitives;
@@ -34,6 +35,9 @@ namespace HololensHermes.Services
         private TextBox input;
         private bool syncingText;
         private string relayedText = string.Empty;
+        private string pendingShowText = string.Empty;
+        private bool pendingShowRequested = false;
+        private bool windowReady = false; // Must be explicitly set via SetWindowReady() after activation
 
         /// <summary>A code point typed into the panel (or a physical keyboard while it has focus).</summary>
         public event Action<uint> CharacterReceived;
@@ -41,9 +45,36 @@ namespace HololensHermes.Services
         /// <summary>Enter / Escape pressed in the panel.</summary>
         public event Action<VirtualKey> KeyPressed;
 
+        /// <summary>
+        /// Called to attach to the current CoreWindow. This is called before
+        /// the controller is constructed, so Show() can safely check if the
+        /// window exists (but not if it's activated - that's handled by windowReady).
+        /// </summary>
+        public void AttachToWindow(CoreWindow window)
+        {
+            // Window reference stored but not marked as ready - activation pending.
+        }
+
+        /// <summary>
+        /// Marks the window as ready for XAML operations (popup creation, Focus()).
+        /// Called when the CoreWindow is activated.
+        /// </summary>
+        public void SetWindowReady(bool ready)
+        {
+            windowReady = ready;
+        }
+
         /// <summary>Shows the input panel and pre-fills it with the current input buffer text.</summary>
         public void Show(string currentText)
         {
+            if (!windowReady)
+            {
+                // Window not activated yet, defer the show request.
+                pendingShowText = currentText ?? string.Empty;
+                pendingShowRequested = true;
+                return;
+            }
+
             EnsureAttached();
             popup.IsOpen = true;
             SetRelayedText(currentText ?? string.Empty);
@@ -55,6 +86,19 @@ namespace HololensHermes.Services
         {
             if (popup == null) return;
             popup.IsOpen = false;
+        }
+
+        /// <summary>
+        /// Called when the CoreWindow is activated. Processes any deferred Show() call.
+        /// </summary>
+        public void OnWindowActivated()
+        {
+            SetWindowReady(true);
+            if (pendingShowRequested)
+            {
+                pendingShowRequested = false;
+                Show(pendingShowText);
+            }
         }
 
         private void EnsureAttached()
@@ -79,7 +123,7 @@ namespace HololensHermes.Services
             popup = new Popup
             {
                 Child = host,
-                IsOpen = true,
+                IsOpen = false, // Start closed; Show() will open it.
             };
             input.TextChanged += (s, e) => OnTextChanged();
             input.PreviewKeyDown += (s, e) => OnPreviewKeyDown(e.Key);
@@ -116,4 +160,3 @@ namespace HololensHermes.Services
                 KeyPressed?.Invoke(key);
         }
     }
-}

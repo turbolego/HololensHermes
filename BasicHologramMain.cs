@@ -15,6 +15,7 @@ using Windows.Gaming.Input;
 using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Graphics.Holographic;
 using Windows.Perception.Spatial;
+using Windows.UI.Core;
 using Windows.UI.Input.Spatial;
 
 using HololensHermes.Common;
@@ -163,6 +164,20 @@ namespace HololensHermes
             textEntryPanel = new HoloTextEntryPanel();
             textEntryPanel.CharacterReceived += code => HandleConversationCharacter(code);
             textEntryPanel.KeyPressed += key => HandleConversationKey(key);
+            // The input panel must not create or open its XAML popup before the
+            // CoreWindow is activated (the controller constructor fires an
+            // editing-state notification synchronously). Attach the CoreWindow
+            // now and register for its Activated event; Show() calls received
+            // before that are queued and flushed by OnWindowActivated().
+            textEntryPanel.AttachToWindow(CoreWindow.GetForCurrentThread());
+            CoreWindow.GetForCurrentThread().Activated += (s, e) =>
+            {
+                if (e.WindowActivationState == CoreWindowActivationState.CodeActivated ||
+                    e.WindowActivationState == CoreWindowActivationState.PointerActivated)
+                {
+                    textEntryPanel.OnWindowActivated();
+                }
+            };
             conversationController = new TelegramConversationController(ShowConversationText, ShowTelegramConversation,
                 (bytes, caption, cancellationToken) => conversationPanelRenderer.SetImageAsync(bytes, cancellationToken, caption),
                 package => pendingHologramPackages.Enqueue(package),
