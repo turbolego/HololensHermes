@@ -928,7 +928,12 @@ namespace HololensHermes.Services
                 QueueHologramDownload(message);
             var voice = message.Content as TdApi.MessageVoiceNote;
             if (isNew && !message.IsOutgoing && voice != null)
+            {
                 _ = PlayVoiceMessageAsync(voice);
+                var caption = voice.Caption?.Text;
+                if (!string.IsNullOrWhiteSpace(caption))
+                    SpeakMessage(caption); // TTS fallback: reply is heard even if Ogg/Opus audio can't play
+            }
         }
 
         private async void SpeakMessage(string text)
