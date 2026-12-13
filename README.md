@@ -69,6 +69,10 @@ or log out. Logging out removes the saved app credentials and local TDLib
 session. You'll be asked for your phone number, then the login code Telegram
 sends to your Telegram app (and your two-step password if enabled), then
 select a listed chat number or enter the existing bot's `@username`.
+On the phone prompt you can instead type `q` to show a Telegram QR code, which
+you scan with your phone after mirroring the HoloLens screen on a computer
+(Windows Device Portal live preview); the QR link refreshes until scanned.
+
 Select the intended chat carefully: this signs in to your actual Telegram
 account.
 
