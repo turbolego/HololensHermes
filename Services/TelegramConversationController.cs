@@ -66,6 +66,7 @@ namespace HololensHermes.Services
         private TdApi.MessagePhoto lastPhoto;
         private long lastPhotoMessageId;
         private bool showingImage;
+        private bool abortingQr;
         private bool disposed;
         private bool updateFailed;
         private bool telegramReady;
@@ -154,7 +155,7 @@ namespace HololensHermes.Services
                     SetMode(Mode.Viewing);
                     ShowConversation();
                 }
-                else if (mode == Mode.QrLogin)
+                else if (mode == Mode.QrLogin && !abortingQr)
                     _ = AbortQrAsync();
                 return;
             }
@@ -1299,12 +1300,13 @@ namespace HololensHermes.Services
             }
             catch (Exception ex)
             {
-                if (!disposed) ReportError("Could not render the Telegram QR code", ex);
+                if (!disposed) ReportError("Could not render the Telegram QR code. Press Escape to cancel QR login and use phone login, or restart the app.", ex);
             }
         }
 
         private async Task AbortQrAsync()
         {
+            abortingQr = true;
             try
             {
                 await CloseClientAsync();
@@ -1322,6 +1324,10 @@ namespace HololensHermes.Services
             catch (Exception ex)
             {
                 ReportError("Could not cancel the QR login", ex);
+            }
+            finally
+            {
+                abortingQr = false;
             }
         }
 
