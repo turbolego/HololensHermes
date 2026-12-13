@@ -926,7 +926,7 @@ namespace HololensHermes.Services
                 SpeakMessage(text.Text.Text);
             if (isNew && speakIncoming && !message.IsOutgoing && IsHologramDocument(message))
                 QueueHologramDownload(message);
-            var voice = message.Content as TdApi.MessageVoice;
+            var voice = message.Content as TdApi.MessageVoiceNote;
             if (isNew && !message.IsOutgoing && voice != null)
                 _ = PlayVoiceMessageAsync(voice);
         }
@@ -949,7 +949,7 @@ namespace HololensHermes.Services
                 var content = message.Content as TdApi.MessageText;
                 var photo = message.Content as TdApi.MessagePhoto;
                 var document = message.Content as TdApi.MessageDocument;
-                var voice = message.Content as TdApi.MessageVoice;
+                var voice = message.Content as TdApi.MessageVoiceNote;
                 var text = content != null && content.Text != null ? content.Text.Text :
                     photo != null && photo.Caption != null && !string.IsNullOrEmpty(photo.Caption.Text)
                         ? "[photo] " + photo.Caption.Text :
@@ -1364,14 +1364,14 @@ namespace HololensHermes.Services
         /// Failures are logged and surfaced in the transcript so playback problems
         /// never block text replies or speech synthesis.
         /// </summary>
-        private async Task PlayVoiceMessageAsync(TdApi.MessageVoice voice)
+        private async Task PlayVoiceMessageAsync(TdApi.MessageVoiceNote voice)
         {
             try
             {
-                if (disposed || voice?.Voice == null) return;
-                var bytes = await DownloadFileBytesAsync(voice.Voice.Id, VoicePlaybackMaxBytes);
+                if (disposed || voice?.VoiceNote?.Voice == null) return;
+                var bytes = await DownloadFileBytesAsync(voice.VoiceNote.Voice.Id, VoicePlaybackMaxBytes);
                 if (disposed) return;
-                var fileName = "hermes-voice-" + voice.Voice.Id + ".ogg";
+                var fileName = "hermes-voice-" + voice.VoiceNote.Voice.Id + ".ogg";
                 var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(
                     fileName, CreationCollisionOption.ReplaceExisting);
                 using (var output = await file.OpenAsync(FileAccessMode.ReadWrite))
