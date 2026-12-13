@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Core;
 using Windows.UI.Xaml;
@@ -31,6 +33,7 @@ namespace HololensHermes.Services
     /// </summary>
     internal sealed class HoloTextEntryPanel
     {
+        private CoreDispatcher dispatcher;
         private Popup popup;
         private TextBox input;
         private bool syncingText;
@@ -45,6 +48,9 @@ namespace HololensHermes.Services
         /// <summary>Enter / Escape pressed in the panel.</summary>
         public event Action<VirtualKey> KeyPressed;
 
+        /// <summary>Reports failures while dispatching or applying XAML panel updates.</summary>
+        public event Action<Exception> UiOperationFailed;
+
         /// <summary>
         /// Called to attach to the current CoreWindow. This is called before
         /// the controller is constructed, so Show() can safely check if the
@@ -52,7 +58,8 @@ namespace HololensHermes.Services
         /// </summary>
         public void AttachToWindow(CoreWindow window)
         {
-            // Window reference stored but not marked as ready - activation pending.
+            if (window == null) throw new ArgumentNullException(nameof(window));
+            dispatcher = window.Dispatcher;
         }
 
         /// <summary>
@@ -61,11 +68,17 @@ namespace HololensHermes.Services
         /// </summary>
         public void SetWindowReady(bool ready)
         {
-            windowReady = ready;
+            RunOnUiThread(() => windowReady = ready);
         }
 
         /// <summary>Shows the input panel and pre-fills it with the current input buffer text.</summary>
         public void Show(string currentText)
+        {
+            string text = currentText ?? string.Empty;
+            RunOnUiThread(() => ShowOnUiThread(text));
+        }
+
+        private void ShowOnUiThread(string currentText)
         {
             if (!windowReady)
             {
@@ -84,8 +97,11 @@ namespace HololensHermes.Services
         /// <summary>Dismisses the input panel by clearing the input scope.</summary>
         public void Hide()
         {
-            if (popup == null) return;
-            popup.IsOpen = false;
+            RunOnUiThread(() =>
+            {
+                pendingShowRequested = false;
+                if (popup != null) popup.IsOpen = false;
+            });
         }
 
         /// <summary>
@@ -93,12 +109,63 @@ namespace HololensHermes.Services
         /// </summary>
         public void OnWindowActivated()
         {
-            SetWindowReady(true);
-            if (pendingShowRequested)
+            RunOnUiThread(() =>
             {
-                pendingShowRequested = false;
-                Show(pendingShowText);
+                windowReady = true;
+                if (pendingShowRequested)
+                {
+                    pendingShowRequested = false;
+                    ShowOnUiThread(pendingShowText);
+                }
+            });
+        }
+
+        private void RunOnUiThread(Action action)
+        {
+            if (dispatcher == null)
+                throw new InvalidOperationException("The HoloLens input panel is not attached to a CoreWindow.");
+
+            if (dispatcher.HasThreadAccess)
+            {
+                ApplyUiAction(action);
+                return;
             }
+
+            try
+            {
+                IAsyncAction dispatchOperation = dispatcher.RunAsync(
+                    CoreDispatcherPriority.Normal, () => ApplyUiAction(action));
+                dispatchOperation.Completed = (asyncInfo, status) =>
+                {
+                    if (status == AsyncStatus.Error)
+                        ReportUiOperationFailure(asyncInfo.ErrorCode);
+                    else if (status == AsyncStatus.Canceled)
+                        ReportUiOperationFailure(new OperationCanceledException(
+                            "The HoloLens input panel dispatcher operation was canceled."));
+                };
+            }
+            catch (Exception ex)
+            {
+                ReportUiOperationFailure(ex);
+            }
+        }
+
+        private void ApplyUiAction(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                ReportUiOperationFailure(ex);
+            }
+        }
+
+        private void ReportUiOperationFailure(Exception exception)
+        {
+            Debug.WriteLine("HoloLens text-entry panel UI operation failed: " + exception);
+            UiOperationFailed?.Invoke(exception);
         }
 
         private void EnsureAttached()

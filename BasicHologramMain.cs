@@ -52,6 +52,8 @@ namespace HololensHermes
         private readonly ConcurrentQueue<HologramPackage> pendingHologramPackages =
             new ConcurrentQueue<HologramPackage>();
         private readonly ConcurrentQueue<bool> pendingHologramRemovals = new ConcurrentQueue<bool>();
+        private readonly ConcurrentQueue<Action> pendingConversationUiActions = new ConcurrentQueue<Action>();
+        private readonly ConcurrentQueue<Action> pendingTextEntryPanelUpdates = new ConcurrentQueue<Action>();
 #if TDLIB
         private TelegramConversationController conversationController;
         private HoloTextEntryPanel textEntryPanel;
@@ -164,6 +166,7 @@ namespace HololensHermes
             textEntryPanel = new HoloTextEntryPanel();
             textEntryPanel.CharacterReceived += code => HandleConversationCharacter(code);
             textEntryPanel.KeyPressed += key => HandleConversationKey(key);
+            textEntryPanel.UiOperationFailed += ReportTextEntryPanelFailure;
             // The input panel must not create or open its XAML popup before the
             // CoreWindow is activated (the controller constructor fires an
             // editing-state notification synchronously). Attach the CoreWindow
@@ -185,11 +188,11 @@ namespace HololensHermes
                 conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService(),
                 (editing, text) =>
                 {
-                    // Show the HoloLens input panel (on-screen keyboard) while
-                    // the conversation waits for typed input (settings, API
-                    // ID/hash, password, chat selection, compose).
-                    if (editing) textEntryPanel.Show(text);
-                    else textEntryPanel.Hide();
+                    pendingTextEntryPanelUpdates.Enqueue(() =>
+                    {
+                        if (editing) textEntryPanel.Show(text);
+                        else textEntryPanel.Hide();
+                    });
                 });
 #else
             conversationController = new ConversationController(ShowConversationText, new MediaCaptureService(),
@@ -328,6 +331,8 @@ namespace HololensHermes
 
 #if DRAW_SAMPLE_CONTENT
                 conversationController.Update();
+                ApplyPendingConversationUiActions();
+                ApplyPendingTextEntryPanelUpdates();
                 if (stationaryReferenceFrame != null)
                 {
                     // Check for new input state since the last frame.
@@ -631,12 +636,43 @@ namespace HololensHermes
 
         public void ShowConversationText(string text)
         {
-            conversationPanelRenderer?.SetText(text);
+            pendingConversationUiActions.Enqueue(() => conversationPanelRenderer?.SetText(text));
         }
 
         public void ShowTelegramConversation(string title, string instructions, IList<TelegramMessagePreview> messages)
         {
-            conversationPanelRenderer?.SetConversation(title, instructions, messages);
+            pendingConversationUiActions.Enqueue(() =>
+                conversationPanelRenderer?.SetConversation(title, instructions, messages));
+        }
+
+        private void ApplyPendingConversationUiActions()
+        {
+            Action update;
+            while (pendingConversationUiActions.TryDequeue(out update))
+                update();
+        }
+
+        private void ApplyPendingTextEntryPanelUpdates()
+        {
+            Action update;
+            while (pendingTextEntryPanelUpdates.TryDequeue(out update))
+            {
+                try
+                {
+                    update();
+                }
+                catch (Exception ex)
+                {
+                    ReportTextEntryPanelFailure(ex);
+                }
+            }
+        }
+
+        private void ReportTextEntryPanelFailure(Exception exception)
+        {
+            Debug.WriteLine("HoloLens text-entry panel update failed: " + exception);
+            ShowConversationText("HoloLens keyboard failed (" + exception.GetType().Name +
+                ", HRESULT 0x" + exception.HResult.ToString("X8") + "): " + exception.Message);
         }
 
         private async void InitializeConversationPanel()
@@ -660,7 +696,7 @@ namespace HololensHermes
             catch (Exception ex)
             {
                 Debug.WriteLine("Hologram model renderer initialization failed: " + ex.Message);
-                conversationPanelRenderer?.SetText("3D hologram rendering is unavailable.");
+                ShowConversationText("3D hologram rendering is unavailable.");
             }
         }
 
@@ -677,12 +713,12 @@ namespace HololensHermes
                 try
                 {
                     if (!hologramModelRenderer.AddModel(package, headPose))
-                        conversationPanelRenderer?.SetText("The hologram could not be placed from the current head pose.");
+                        ShowConversationText("The hologram could not be placed from the current head pose.");
                 }
                 catch (Exception ex)
                 {
                     Debug.WriteLine("Hologram model could not be placed: " + ex.GetType().Name);
-                    conversationPanelRenderer?.SetText("The hologram could not be placed: " + ex.Message);
+                    ShowConversationText("The hologram could not be placed: " + ex.Message);
                 }
             }
         }
