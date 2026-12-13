@@ -167,11 +167,10 @@ namespace HololensHermes
             textEntryPanel.CharacterReceived += code => HandleConversationCharacter(code);
             textEntryPanel.KeyPressed += key => HandleConversationKey(key);
             textEntryPanel.UiOperationFailed += ReportTextEntryPanelFailure;
-            // The input panel must not create or open its XAML popup before the
-            // CoreWindow is activated (the controller constructor fires an
-            // editing-state notification synchronously). Attach the CoreWindow
-            // now and register for its Activated event; Show() calls received
-            // before that are queued and flushed by OnWindowActivated().
+            // The Core Text context must not be created before the CoreWindow
+            // is activated (the controller constructor fires an editing-state
+            // notification synchronously). Attach the CoreWindow now and
+            // register for its Activated event; early Show() calls are queued.
             textEntryPanel.AttachToWindow(CoreWindow.GetForCurrentThread());
             CoreWindow.GetForCurrentThread().Activated += (s, e) =>
             {
@@ -663,15 +662,16 @@ namespace HololensHermes
                 }
                 catch (Exception ex)
                 {
-                    ReportTextEntryPanelFailure(ex);
+                    ReportTextEntryPanelFailure("Apply queued input panel update", ex);
                 }
             }
         }
 
-        private void ReportTextEntryPanelFailure(Exception exception)
+        private void ReportTextEntryPanelFailure(string operation, Exception exception)
         {
-            Debug.WriteLine("HoloLens text-entry panel update failed: " + exception);
-            ShowConversationText("HoloLens keyboard failed (" + exception.GetType().Name +
+            Debug.WriteLine("HoloLens text-entry panel update failed during " +
+                operation + ": " + exception);
+            ShowConversationText("HoloLens keyboard failed during " + operation + " (" + exception.GetType().Name +
                 ", HRESULT 0x" + exception.HResult.ToString("X8") + "): " + exception.Message);
         }
 

@@ -1,156 +1,254 @@
 using System;
 using System.Diagnostics;
+using System.Threading;
 using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Core;
-using Windows.UI.Xaml;
-using Windows.UI.Xaml.Controls;
-using Windows.UI.Xaml.Controls.Primitives;
+using Windows.UI.Text.Core;
 
 namespace HololensHermes.Services
 {
     /// <summary>
-    /// Drives the HoloLens system input panel (the on-screen "native"
-    /// keyboard) from this Direct3D-only UWP app, which has no XAML UI.
-    ///
-    /// HoloLens shows its input panel only while the app has an active
-    /// input scope, which requires a focused editable XAML control. This
-    /// class hosts a 1x1 invisible <see cref="TextBox"/> inside an opened
-    /// <see cref="Popup"/>. Calling <see cref="Show"/> while the
-    /// conversation is in a text-entry mode (settings, API ID/hash,
-    /// password, chat selection, compose) focuses the box so the input
-    /// panel appears; <see cref="Hide"/> closes the popup, clearing the
-    /// input scope and dismissing the panel.
-    ///
-    /// Typed characters are relayed back through the
-    /// <see cref="CharacterReceived"/>/<see cref="KeyPressed"/> events onto
-    /// the existing conversation pipeline. The box's displayed text is kept
-    /// in sync from the controller's input buffer so the panel's text area
-    /// shows what has been entered.
-    ///
-    /// UWP-only: excluded from the Linux test project (its diff logic is
-    /// in <see cref="TextEntryDelta"/> and is tested there).
+    /// Bridges the HoloLens system input panel to this Direct3D-only UWP app.
+    /// CoreTextEditContext provides the text-input connection without creating
+    /// XAML controls or requiring a XAML visual tree.
     /// </summary>
     internal sealed class HoloTextEntryPanel
     {
+        private CoreWindow window;
         private CoreDispatcher dispatcher;
-        private Popup popup;
-        private TextBox input;
-        private bool syncingText;
+        private CoreTextEditContext editContext;
         private string relayedText = string.Empty;
         private string pendingShowText = string.Empty;
-        private bool pendingShowRequested = false;
-        private bool windowReady = false; // Must be explicitly set via SetWindowReady() after activation
+        private CoreTextRange selection = CreateRange(0, 0);
+        private bool pendingShowRequested;
+        private bool windowReady;
+        private bool focusEntered;
 
-        /// <summary>A code point typed into the panel (or a physical keyboard while it has focus).</summary>
+        /// <summary>A code point typed into the panel or a physical keyboard.</summary>
         public event Action<uint> CharacterReceived;
 
-        /// <summary>Enter / Escape pressed in the panel.</summary>
+        /// <summary>Enter, Escape, or Backspace pressed in the panel.</summary>
         public event Action<VirtualKey> KeyPressed;
 
-        /// <summary>Reports failures while dispatching or applying XAML panel updates.</summary>
-        public event Action<Exception> UiOperationFailed;
+        /// <summary>Reports failures while dispatching or applying text input updates.</summary>
+        public event Action<string, Exception> UiOperationFailed;
 
-        /// <summary>
-        /// Called to attach to the current CoreWindow. This is called before
-        /// the controller is constructed, so Show() can safely check if the
-        /// window exists (but not if it's activated - that's handled by windowReady).
-        /// </summary>
-        public void AttachToWindow(CoreWindow window)
+        public void AttachToWindow(CoreWindow coreWindow)
         {
-            if (window == null) throw new ArgumentNullException(nameof(window));
-            dispatcher = window.Dispatcher;
+            if (coreWindow == null) throw new ArgumentNullException(nameof(coreWindow));
+            window = coreWindow;
+            dispatcher = coreWindow.Dispatcher;
         }
 
-        /// <summary>
-        /// Marks the window as ready for XAML operations (popup creation, Focus()).
-        /// Called when the CoreWindow is activated.
-        /// </summary>
         public void SetWindowReady(bool ready)
         {
-            RunOnUiThread(() => windowReady = ready);
+            RunOnUiThread("Set window ready", () => windowReady = ready);
         }
 
-        /// <summary>Shows the input panel and pre-fills it with the current input buffer text.</summary>
+        /// <summary>Shows the system input panel with the current input buffer.</summary>
         public void Show(string currentText)
         {
             string text = currentText ?? string.Empty;
-            RunOnUiThread(() => ShowOnUiThread(text));
+            RunOnUiThread("Show input panel", () => ShowOnUiThread(text));
         }
 
         private void ShowOnUiThread(string currentText)
         {
             if (!windowReady)
             {
-                // Window not activated yet, defer the show request.
-                pendingShowText = currentText ?? string.Empty;
+                pendingShowText = currentText;
                 pendingShowRequested = true;
                 return;
             }
 
             EnsureAttached();
-            popup.IsOpen = true;
-            SetRelayedText(currentText ?? string.Empty);
-            input.Focus(FocusState.Programmatic);
+            SetRelayedText(currentText);
+            if (focusEntered) return;
+
+            editContext.NotifyFocusEnter();
+            focusEntered = true;
         }
 
-        /// <summary>Dismisses the input panel by clearing the input scope.</summary>
+        /// <summary>Dismisses the system input panel.</summary>
         public void Hide()
         {
-            RunOnUiThread(() =>
+            RunOnUiThread("Hide input panel", () =>
             {
                 pendingShowRequested = false;
-                if (popup != null) popup.IsOpen = false;
+                if (!focusEntered) return;
+
+                focusEntered = false;
+                editContext.NotifyFocusLeave();
             });
         }
 
-        /// <summary>
-        /// Called when the CoreWindow is activated. Processes any deferred Show() call.
-        /// </summary>
         public void OnWindowActivated()
         {
-            RunOnUiThread(() =>
+            RunOnUiThread("Handle window activation", () =>
             {
                 windowReady = true;
-                if (pendingShowRequested)
-                {
-                    pendingShowRequested = false;
-                    ShowOnUiThread(pendingShowText);
-                }
+                if (!pendingShowRequested) return;
+
+                pendingShowRequested = false;
+                ShowOnUiThread(pendingShowText);
             });
         }
 
-        private void RunOnUiThread(Action action)
+        private void EnsureAttached()
+        {
+            if (editContext != null) return;
+
+            editContext = CoreTextServicesManager.GetForCurrentView().CreateEditContext();
+            editContext.Name = "HololensHermes";
+            editContext.InputPaneDisplayPolicy = CoreTextInputPaneDisplayPolicy.Automatic;
+            editContext.TextRequested += OnTextRequested;
+            editContext.SelectionRequested += OnSelectionRequested;
+            editContext.TextUpdating += OnTextUpdating;
+            editContext.SelectionUpdating += OnSelectionUpdating;
+            editContext.LayoutRequested += OnLayoutRequested;
+            editContext.FocusRemoved += OnFocusRemoved;
+        }
+
+        private void SetRelayedText(string text)
+        {
+            if (text == relayedText) return;
+
+            var oldLength = relayedText.Length;
+            relayedText = text;
+            selection = CreateRange(text.Length, text.Length);
+            editContext.NotifyTextChanged(
+                CreateRange(0, oldLength),
+                text.Length,
+                selection);
+        }
+
+        private void OnTextRequested(CoreTextEditContext sender, CoreTextTextRequestedEventArgs args)
+        {
+            var request = args.Request;
+            int start = Math.Max(0, Math.Min(request.Range.StartCaretPosition, relayedText.Length));
+            int end = Math.Max(start, Math.Min(request.Range.EndCaretPosition, relayedText.Length));
+            request.Text = relayedText.Substring(start, end - start);
+        }
+
+        private void OnSelectionRequested(CoreTextEditContext sender, CoreTextSelectionRequestedEventArgs args)
+        {
+            args.Request.Selection = selection;
+        }
+
+        private void OnTextUpdating(CoreTextEditContext sender, CoreTextTextUpdatingEventArgs args)
+        {
+            try
+            {
+                int start = args.Range.StartCaretPosition;
+                int end = args.Range.EndCaretPosition;
+                if (start < 0 || end < start || end > relayedText.Length)
+                {
+                    args.Result = CoreTextTextUpdatingResult.Failed;
+                    return;
+                }
+
+                string text = relayedText.Substring(0, start) +
+                    (args.Text ?? string.Empty) +
+                    relayedText.Substring(end);
+                RelayTextChange(text);
+                selection = ClampRange(args.NewSelection, text.Length);
+                args.Result = CoreTextTextUpdatingResult.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                args.Result = CoreTextTextUpdatingResult.Failed;
+                ReportUiOperationFailure("Apply text update", ex);
+            }
+        }
+
+        private void OnSelectionUpdating(CoreTextEditContext sender, CoreTextSelectionUpdatingEventArgs args)
+        {
+            selection = ClampRange(args.Selection, relayedText.Length);
+            args.Result = CoreTextSelectionUpdatingResult.Succeeded;
+        }
+
+        private void OnLayoutRequested(CoreTextEditContext sender, CoreTextLayoutRequestedEventArgs args)
+        {
+            var bounds = window.Bounds;
+            var screenCaret = new Rect(
+                bounds.X + bounds.Width / 2,
+                bounds.Y + bounds.Height / 2,
+                1,
+                1);
+            var visualCaret = new Rect(bounds.Width / 2, bounds.Height / 2, 1, 1);
+
+            args.Request.LayoutBounds.ControlBounds = screenCaret;
+            args.Request.LayoutBounds.TextBounds = screenCaret;
+            args.Request.LayoutBoundsVisualPixels.ControlBounds = visualCaret;
+            args.Request.LayoutBoundsVisualPixels.TextBounds = visualCaret;
+        }
+
+        private void OnFocusRemoved(CoreTextEditContext sender, object args)
+        {
+            focusEntered = false;
+        }
+
+        private void RelayTextChange(string text)
+        {
+            foreach (var op in TextEntryDelta.Compute(relayedText, text))
+            {
+                if (op.Kind == TextEntryDelta.OpKind.Backspace)
+                    KeyPressed?.Invoke(VirtualKey.Back);
+                else if (op.CodePoint == '\r' || op.CodePoint == '\n')
+                    KeyPressed?.Invoke(VirtualKey.Enter);
+                else
+                    CharacterReceived?.Invoke(op.CodePoint);
+            }
+
+            relayedText = text;
+        }
+
+        private static CoreTextRange ClampRange(CoreTextRange range, int textLength)
+        {
+            int start = Math.Max(0, Math.Min(range.StartCaretPosition, textLength));
+            int end = Math.Max(start, Math.Min(range.EndCaretPosition, textLength));
+            return CreateRange(start, end);
+        }
+
+        private static CoreTextRange CreateRange(int start, int end)
+        {
+            return new CoreTextRange
+            {
+                StartCaretPosition = start,
+                EndCaretPosition = end
+            };
+        }
+
+        private void RunOnUiThread(string operation, Action action)
         {
             if (dispatcher == null)
-                throw new InvalidOperationException("The HoloLens input panel is not attached to a CoreWindow.");
-
-            if (dispatcher.HasThreadAccess)
             {
-                ApplyUiAction(action);
+                ReportUiOperationFailure(operation,
+                    new InvalidOperationException("The HoloLens input panel is not attached to a CoreWindow."));
                 return;
             }
 
             try
             {
                 IAsyncAction dispatchOperation = dispatcher.RunAsync(
-                    CoreDispatcherPriority.Normal, () => ApplyUiAction(action));
+                    CoreDispatcherPriority.Normal, () => ApplyUiAction(operation, action));
                 dispatchOperation.Completed = (asyncInfo, status) =>
                 {
                     if (status == AsyncStatus.Error)
-                        ReportUiOperationFailure(asyncInfo.ErrorCode);
+                        ReportUiOperationFailure(operation, asyncInfo.ErrorCode);
                     else if (status == AsyncStatus.Canceled)
-                        ReportUiOperationFailure(new OperationCanceledException(
+                        ReportUiOperationFailure(operation, new OperationCanceledException(
                             "The HoloLens input panel dispatcher operation was canceled."));
                 };
             }
             catch (Exception ex)
             {
-                ReportUiOperationFailure(ex);
+                ReportUiOperationFailure(operation, ex);
             }
         }
 
-        private void ApplyUiAction(Action action)
+        private void ApplyUiAction(string operation, Action action)
         {
             try
             {
@@ -158,73 +256,22 @@ namespace HololensHermes.Services
             }
             catch (Exception ex)
             {
-                ReportUiOperationFailure(ex);
+                ReportUiOperationFailure(operation, ex);
             }
         }
 
-        private void ReportUiOperationFailure(Exception exception)
+        private void ReportUiOperationFailure(string operation, Exception exception)
         {
-            Debug.WriteLine("HoloLens text-entry panel UI operation failed: " + exception);
-            UiOperationFailed?.Invoke(exception);
-        }
-
-        private void EnsureAttached()
-        {
-            if (input != null) return;
-
-            // The XAML host is created lazily so it only ever touches the
-            // visual tree on the UI thread after the window is activated.
-            var host = new Grid
-            {
-                Width = 1,
-                Height = 1,
-                Opacity = 0,
-            };
-            input = new TextBox
-            {
-                Width = 1,
-                Height = 1,
-                Opacity = 0,
-            };
-            host.Children.Add(input);
-            popup = new Popup
-            {
-                Child = host,
-                IsOpen = false, // Start closed; Show() will open it.
-            };
-            input.TextChanged += (s, e) => OnTextChanged();
-            input.PreviewKeyDown += (s, e) => OnPreviewKeyDown(e.Key);
-        }
-
-        private void SetRelayedText(string text)
-        {
-            if (text == relayedText) return;
-            syncingText = true;
-            input.Text = text;
-            relayedText = text;
-            syncingText = false;
-        }
-
-        private void OnTextChanged()
-        {
-            if (syncingText) return;
-            string text = input.Text ?? string.Empty;
-            foreach (var op in TextEntryDelta.Compute(relayedText, text))
-            {
-                if (op.Kind == TextEntryDelta.OpKind.Character)
-                    CharacterReceived?.Invoke(op.CodePoint);
-                else
-                    KeyPressed?.Invoke(VirtualKey.Back);
-            }
-            relayedText = text;
-        }
-
-        private void OnPreviewKeyDown(VirtualKey key)
-        {
-            // Backspace arrives as a TextChanged diff; only structural keys
-            // are relayed here.
-            if (key == VirtualKey.Enter || key == VirtualKey.Escape)
-                KeyPressed?.Invoke(key);
+            bool? hasThreadAccess = dispatcher == null
+                ? (bool?)null
+                : dispatcher.HasThreadAccess;
+            string context = operation +
+                "; ThreadId=" + Thread.CurrentThread.ManagedThreadId +
+                "; Apartment=" + Thread.CurrentThread.GetApartmentState() +
+                "; DispatcherHasThreadAccess=" + (hasThreadAccess.HasValue ? hasThreadAccess.Value.ToString() : "unknown");
+            AppLogger.Error("InputPanel", context, exception);
+            Debug.WriteLine("HoloLens text-entry panel UI operation failed: " + context + ": " + exception);
+            UiOperationFailed?.Invoke(operation, exception);
         }
     }
 }

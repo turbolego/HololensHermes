@@ -49,7 +49,7 @@ namespace HololensHermes.Services
         public async Task<TelegramAuthorizationState> ApplyAsync(TdApi.AuthorizationState state)
         {
             if (state == null) throw new ArgumentNullException("state");
-            AppLogger.Info("TelegramAuth", "Authorization state: " + state.GetType().Name);
+            AppLogger.Info("TelegramAuth", "Authorization state: " + GetStateName(state));
             if (state is TdApi.AuthorizationStateWaitTdlibParameters)
             {
                 stage = TelegramAuthorizationStage.Starting;
@@ -97,6 +97,20 @@ namespace HololensHermes.Services
                 stage = TelegramAuthorizationStage.Unsupported;
 
             return new TelegramAuthorizationState { Stage = stage };
+        }
+
+        private static string GetStateName(TdApi.AuthorizationState state)
+        {
+            if (state is TdApi.AuthorizationStateWaitTdlibParameters) return "AuthorizationStateWaitTdlibParameters";
+            if (state is TdApi.AuthorizationStateWaitPhoneNumber) return "AuthorizationStateWaitPhoneNumber";
+            if (state is TdApi.AuthorizationStateWaitCode) return "AuthorizationStateWaitCode";
+            if (state is TdApi.AuthorizationStateWaitPassword) return "AuthorizationStateWaitPassword";
+            if (state is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) return "AuthorizationStateWaitOtherDeviceConfirmation";
+            if (state is TdApi.AuthorizationStateReady) return "AuthorizationStateReady";
+            if (state is TdApi.AuthorizationStateClosing) return "AuthorizationStateClosing";
+            if (state is TdApi.AuthorizationStateLoggingOut) return "AuthorizationStateLoggingOut";
+            if (state is TdApi.AuthorizationStateClosed) return "AuthorizationStateClosed";
+            return "AuthorizationStateUnsupported";
         }
 
         public Task<TdApi.BaseObject> RequestQrCodeAsync()

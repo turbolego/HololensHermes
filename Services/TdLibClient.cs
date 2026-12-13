@@ -114,7 +114,7 @@ namespace HololensHermes.Services
 
         private void ReceiveUpdate(TdApi.BaseObject update)
         {
-            AppLogger.Info("TDLib", "Update: " + update.GetType().Name);
+            AppLogger.Info("TDLib", "Update: " + GetUpdateName(update));
             lock (sync)
             {
                 var authorization = update as TdApi.UpdateAuthorizationState;
@@ -131,6 +131,16 @@ namespace HololensHermes.Services
                 }
                 updates.Enqueue(update);
             }
+        }
+
+        private static string GetUpdateName(TdApi.BaseObject update)
+        {
+            if (update is TdApi.UpdateAuthorizationState) return "UpdateAuthorizationState";
+            if (update is TdApi.UpdateNewMessage) return "UpdateNewMessage";
+            if (update is TdApi.UpdateMessageContent) return "UpdateMessageContent";
+            if (update is TdApi.UpdateMessageSendSucceeded) return "UpdateMessageSendSucceeded";
+            if (update is TdApi.UpdateMessageSendFailed) return "UpdateMessageSendFailed";
+            return "Other";
         }
 
         private static bool IsRelevant(TdApi.BaseObject update, long chatId)
