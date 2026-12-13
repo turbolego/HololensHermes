@@ -31,6 +31,7 @@
     <Compile Include="../../Services/ConversationMessageFlowLayout.cs" Link="Services/ConversationMessageFlowLayout.cs" />
     <Compile Include="../../Services/TelegramPhoneInput.cs" Link="Services/TelegramPhoneInput.cs" />
     <Compile Include="../../Services/TelegramQrMatrix.cs" Link="Services/TelegramQrMatrix.cs" />
+    <Compile Include="../../Services/LogFormatter.cs" Link="Services/LogFormatter.cs" />
     <Compile Include="../../Services/TelegramChatsLoader.cs" Link="Services/TelegramChatsLoader.cs" />
     <Compile Include="../../Services/TelegramVoiceEncoder.cs" Link="Services/TelegramVoiceEncoder.cs" />
     <Compile Include="../../Services/TelegramSendTracker.cs" Link="Services/TelegramSendTracker.cs" />

@@ -49,6 +49,7 @@ namespace HololensHermes.Services
         public async Task<TelegramAuthorizationState> ApplyAsync(TdApi.AuthorizationState state)
         {
             if (state == null) throw new ArgumentNullException("state");
+            AppLogger.Info("TelegramAuth", "Authorization state: " + state.GetType().Name);
             if (state is TdApi.AuthorizationStateWaitTdlibParameters)
             {
                 stage = TelegramAuthorizationStage.Starting;
@@ -103,6 +104,7 @@ namespace HololensHermes.Services
             if (stage != TelegramAuthorizationStage.WaitingForPhoneNumber)
                 throw new InvalidOperationException(
                     "Telegram is not waiting for an authentication method.");
+            AppLogger.Info("TelegramAuth", "QR authentication requested");
             return client.SendAsync(new TdApi.RequestQrCodeAuthentication());
         }
 
@@ -112,6 +114,7 @@ namespace HololensHermes.Services
                 throw new InvalidOperationException("Telegram is not waiting for a phone number.");
             if (string.IsNullOrWhiteSpace(phoneNumber))
                 throw new ArgumentException("A phone number is required.", "phoneNumber");
+            AppLogger.Info("TelegramAuth", "Phone number submitted");
             return client.SendAsync(new TdApi.SetAuthenticationPhoneNumber
             {
                 PhoneNumber = phoneNumber.Trim(),
@@ -125,6 +128,7 @@ namespace HololensHermes.Services
                 throw new InvalidOperationException("Telegram is not waiting for a login code.");
             if (string.IsNullOrWhiteSpace(code))
                 throw new ArgumentException("A login code is required.", "code");
+            AppLogger.Info("TelegramAuth", "Login code submitted");
             return client.SendAsync(new TdApi.CheckAuthenticationCode(code));
         }
 
@@ -134,6 +138,7 @@ namespace HololensHermes.Services
                 throw new InvalidOperationException("Telegram is not waiting for a password.");
             if (string.IsNullOrEmpty(password))
                 throw new ArgumentException("A Telegram password is required.", "password");
+            AppLogger.Info("TelegramAuth", "Two-step password submitted");
             return client.SendAsync(new TdApi.CheckAuthenticationPassword(password));
         }
     }

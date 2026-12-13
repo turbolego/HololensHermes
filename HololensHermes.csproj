@@ -109,6 +109,8 @@
     <Compile Include="Services\HermesApiService.cs" />
     <Compile Include="Services\LocationService.cs" />
     <Compile Include="Services\MediaCaptureService.cs" />
+    <Compile Include="Services\AppLogger.cs" />
+    <Compile Include="Services\LogFormatter.cs" />
     <Compile Include="Services\TelegramService.cs" />
     <Compile Include="Services\TelegramDatabaseKeyStore.cs" />
     <Compile Include="Services\TdLibClient.cs" Condition="'$(EnableTdLib)' == 'true'" />

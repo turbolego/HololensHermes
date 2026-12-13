@@ -46,9 +46,11 @@ namespace HololensHermes.Services
 
         public TdLibClient()
         {
+            AppLogger.Info("TDLib", "Creating TDLib client");
             EnsureLoopStarted();
             updateHandler = new ResultHandler(ReceiveUpdate);
             client = Td.Client.Create(updateHandler);
+            AppLogger.Info("TDLib", "TDLib client created");
         }
 
         public void SelectChat(long chatId)
@@ -68,7 +70,11 @@ namespace HololensHermes.Services
                 client.Send(request, new ResultHandler(result =>
                 {
                     var error = result as TdApi.Error;
-                    if (error != null) completion.TrySetException(new TdLibException(error.Code));
+                    if (error != null)
+                    {
+                        AppLogger.Warning("TDLib", "TDLib request failed with code " + error.Code);
+                        completion.TrySetException(new TdLibException(error.Code));
+                    }
                     else completion.TrySetResult(result);
                 }));
             }
@@ -108,6 +114,7 @@ namespace HololensHermes.Services
 
         private void ReceiveUpdate(TdApi.BaseObject update)
         {
+            AppLogger.Info("TDLib", "Update: " + update.GetType().Name);
             lock (sync)
             {
                 var authorization = update as TdApi.UpdateAuthorizationState;
@@ -210,6 +217,7 @@ namespace HololensHermes.Services
             {
                 if (disposed) return;
                 disposed = true;
+                AppLogger.Info("TDLib", "TDLib client disposed");
                 updates.Clear();
                 disposedSignal.TrySetResult(true);
                 if (sendClose && !closed)
