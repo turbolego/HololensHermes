@@ -20,7 +20,7 @@ namespace HololensHermes.Services
 
         private enum Mode
         {
-            ApiId, ApiHash, Authorizing, Password, Chats, Viewing, Compose, Busy,
+            ApiId, ApiHash, Authorizing, PhoneNumber, Code, Password, Chats, Viewing, Compose, Busy,
             Settings, SettingsChangeConfirm, LogoutConfirm
         }
 
@@ -333,7 +333,8 @@ namespace HololensHermes.Services
 
         private bool IsEditing()
         {
-            return mode == Mode.ApiId || mode == Mode.ApiHash || mode == Mode.Password ||
+            return mode == Mode.ApiId || mode == Mode.ApiHash || mode == Mode.PhoneNumber ||
+                mode == Mode.Code || mode == Mode.Password ||
                 mode == Mode.Chats || mode == Mode.Compose || mode == Mode.Settings;
         }
 
@@ -575,6 +576,47 @@ namespace HololensHermes.Services
                 }
                 StartAuthorization(credentials);
             }
+            else if (mode == Mode.PhoneNumber)
+            {
+                string phone = TelegramPhoneInput.Normalize(input.ToString());
+                input.Clear();
+                if (phone == null)
+                {
+                    show("Enter a valid phone number in international format, e.g. +1 5551234567.");
+                    return;
+                }
+                StartOperation(async () =>
+                {
+                    processingAuthorization = true;
+                    try
+                    {
+                        await authorization.SubmitPhoneNumberAsync(phone);
+                        if (!disposed) { SetMode(Mode.Authorizing); show("Code sent to Telegram. Enter the login code:"); }
+                    }
+                    finally { processingAuthorization = false; }
+                }, Mode.PhoneNumber);
+            }
+            else if (mode == Mode.Code)
+            {
+                string code = input.ToString().Trim();
+                input.Clear();
+                if (string.IsNullOrEmpty(code)) { ShowInput(); return; }
+                StartOperation(async () =>
+                {
+                    processingAuthorization = true;
+                    try
+                    {
+                        await authorization.CheckAuthenticationCodeAsync(code);
+                        if (!disposed) { SetMode(Mode.Authorizing); show("Checking Telegram login code..."); }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine("Login code rejected: " + ex);
+                        if (!disposed) { SetMode(Mode.Code); show("That code wasn't accepted. Enter the login code sent to your Telegram app."); }
+                    }
+                    finally { processingAuthorization = false; }
+                }, Mode.Code);
+            }
             else if (mode == Mode.Settings)
             {
                 string selection = input.ToString().Trim();
@@ -665,13 +707,17 @@ namespace HololensHermes.Services
             {
                 var result = await authorization.ApplyAsync(state);
                 if (disposed) return;
-                if (result.Stage == TelegramAuthorizationStage.WaitingForQrScan)
+                if (result.Stage == TelegramAuthorizationStage.WaitingForPhoneNumber)
                 {
-                    SetMode(Mode.Authorizing);
-                    show("Scan this QR code from Telegram Settings > Devices > Link Desktop Device.");
-                    var image = await TelegramQrCode.EncodeAsync(result.QrLink);
-                    if (!disposed) await showImage(image,
-                        "Scan using Telegram:\nSettings > Devices > Link Desktop Device", CancellationToken.None);
+                    input.Clear();
+                    SetMode(Mode.PhoneNumber);
+                    ShowInput();
+                }
+                else if (result.Stage == TelegramAuthorizationStage.WaitingForCode)
+                {
+                    input.Clear();
+                    SetMode(Mode.Code);
+                    ShowInput();
                 }
                 else if (result.Stage == TelegramAuthorizationStage.WaitingForPassword)
                 {
@@ -1103,6 +1149,12 @@ namespace HololensHermes.Services
                     break;
                 case Mode.ApiHash:
                     show("Enter your Telegram API hash:\n" + new string('*', input.Length));
+                    break;
+                case Mode.PhoneNumber:
+                    show("Enter your phone number in international format (e.g. +1 5551234567):\n" + input);
+                    break;
+                case Mode.Code:
+                    show("Enter the login code sent to your Telegram app:\n" + new string('*', input.Length));
                     break;
                 case Mode.Password:
                     show("Enter your Telegram two-step verification password:\n" + new string('*', input.Length));

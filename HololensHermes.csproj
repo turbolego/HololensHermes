@@ -115,8 +115,7 @@
     <Compile Include="Services\TelegramAuthorization.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TelegramApiCredentials.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TelegramApiCredentialsStore.cs" Condition="'$(EnableTdLib)' == 'true'" />
-    <Compile Include="Services\TelegramQrCode.cs" Condition="'$(EnableTdLib)' == 'true'" />
-    <Compile Include="Services\TelegramQrMatrix.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TelegramPhoneInput.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TelegramChatsLoader.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TelegramVoiceEncoder.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TelegramSendTracker.cs" Condition="'$(EnableTdLib)' == 'true'" />

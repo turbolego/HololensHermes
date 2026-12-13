@@ -9,7 +9,8 @@ namespace HololensHermes.Services
     internal enum TelegramAuthorizationStage
     {
         Starting,
-        WaitingForQrScan,
+        WaitingForPhoneNumber,
+        WaitingForCode,
         WaitingForPassword,
         Ready,
         Closing,
@@ -20,7 +21,6 @@ namespace HololensHermes.Services
     internal sealed class TelegramAuthorizationState
     {
         public TelegramAuthorizationStage Stage { get; set; }
-        public string QrLink { get; set; }
     }
 
     internal sealed class TelegramAuthorization
@@ -66,16 +66,12 @@ namespace HololensHermes.Services
             }
             else if (state is TdApi.AuthorizationStateWaitPhoneNumber)
             {
-                stage = TelegramAuthorizationStage.Starting;
-                await client.SendAsync(new TdApi.RequestQrCodeAuthentication { OtherUserIds = new long[0] });
+                // No QR: ask the user for their phone number, then send a login code.
+                stage = TelegramAuthorizationStage.WaitingForPhoneNumber;
             }
-            else if (state is TdApi.AuthorizationStateWaitOtherDeviceConfirmation)
+            else if (state is TdApi.AuthorizationStateWaitCode)
             {
-                var link = ((TdApi.AuthorizationStateWaitOtherDeviceConfirmation)state).Link;
-                if (string.IsNullOrWhiteSpace(link))
-                    throw new InvalidOperationException("Telegram returned an empty QR login link.");
-                stage = TelegramAuthorizationStage.WaitingForQrScan;
-                return new TelegramAuthorizationState { Stage = stage, QrLink = link };
+                stage = TelegramAuthorizationStage.WaitingForCode;
             }
             else if (state is TdApi.AuthorizationStateWaitPassword)
                 stage = TelegramAuthorizationStage.WaitingForPassword;
@@ -89,6 +85,28 @@ namespace HololensHermes.Services
                 stage = TelegramAuthorizationStage.Unsupported;
 
             return new TelegramAuthorizationState { Stage = stage };
+        }
+
+        public Task<TdApi.BaseObject> SubmitPhoneNumberAsync(string phoneNumber)
+        {
+            if (stage != TelegramAuthorizationStage.WaitingForPhoneNumber)
+                throw new InvalidOperationException("Telegram is not waiting for a phone number.");
+            if (string.IsNullOrWhiteSpace(phoneNumber))
+                throw new ArgumentException("A phone number is required.", "phoneNumber");
+            return client.SendAsync(new TdApi.SetAuthenticationPhoneNumber
+            {
+                PhoneNumber = phoneNumber.Trim(),
+                Settings = null
+            });
+        }
+
+        public Task<TdApi.BaseObject> CheckAuthenticationCodeAsync(string code)
+        {
+            if (stage != TelegramAuthorizationStage.WaitingForCode)
+                throw new InvalidOperationException("Telegram is not waiting for a login code.");
+            if (string.IsNullOrWhiteSpace(code))
+                throw new ArgumentException("A login code is required.", "code");
+            return client.SendAsync(new TdApi.CheckAuthenticationCode(code));
         }
 
         public Task<TdApi.BaseObject> SubmitPasswordAsync(string password)

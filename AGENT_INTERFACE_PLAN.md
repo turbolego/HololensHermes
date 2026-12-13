@@ -19,7 +19,7 @@ built as an x86 UWP WinRT component with Visual Studio 2022 and Windows SDK
 verified.
 Telegram requires an application-specific API ID and hash from
 [my.telegram.org](https://my.telegram.org); do not commit them, account
-credentials, QR login links, or authorization data.
+credentials, login codes, or authorization data.
 
 ### Reproducing the TDLib x86 package
 
@@ -40,11 +40,12 @@ elsewhere, pass `-TdRoot` and `-VcpkgRoot` to the script. Generated binaries
 are not checked in.
 Actual deployment and compatibility with the headset remain unverified.
 
-TDLib reports QR links through authorization-state updates and can require a
-two-step verification password after scanning. The client handles these
-states and keeps the encrypted database key and Telegram app API ID/hash in
-Windows PasswordVault. The Settings flow can replace the saved API ID/hash or
-log out and remove the saved credentials. QR refresh, account session
+TDLib drives a phone-number login: the client supplies the phone number, then
+the login code (and optionally a two-step verification password) that Telegram
+sends to the user's Telegram app. The client handles these states and keeps
+the encrypted database key and Telegram app API ID/hash in Windows
+PasswordVault. The Settings flow can replace the saved API ID/hash or
+log out and remove the saved credentials. Code resend/retry, account session
 persistence, error recovery, and logout still require device validation.
 
 Restrict conversation access and presentation to the chat the user selects.

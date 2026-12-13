@@ -13,7 +13,8 @@ platform-neutral venue-selection, calibration, and accessible-guidance logic.
 The intended chat architecture is a direct Telegram user client using TDLib:
 the user signs in to their existing account and communicates with their
 existing Hermes bot through Telegram, without a Hermes gateway or relay.
-An **experimental** TDLib client implements QR login, chat selection,
+An **experimental** TDLib client implements phone-number login (API ID/hash,
+login code, optional two-step password), chat selection,
 text, photos, voice notes, and speech presentation. Debug and .NET Native
 Release x86 packages build, but the client has not been tested with a
 Telegram account or on HoloLens. The default app uses TDLib directly; the
@@ -65,8 +66,9 @@ required. Enter your Telegram API ID and hash on first use; the hash and
 any two-step password are masked. The app keeps the API ID/hash in Windows
 PasswordVault for later launches. Use the **Settings** button to replace them
 or log out. Logging out removes the saved app credentials and local TDLib
-session. Scan the displayed QR with Telegram on an already signed-in device,
-then select a listed chat number or enter the existing bot's `@username`.
+session. You'll be asked for your phone number, then the login code Telegram
+sends to your Telegram app (and your two-step password if enabled), then
+select a listed chat number or enter the existing bot's `@username`.
 Select the intended chat carefully: this signs in to your actual Telegram
 account.
 
@@ -78,7 +80,7 @@ show inline thumbnails; the Image action opens the latest photo at a larger size
 cannot be reliably cancelled. Left/right arrows page the panel. Photo, Voice,
 Chats, Image/Text, Next, and Settings are also available through gaze and air
 tap. Incoming text is spoken automatically.
-Keep QR links private and do not enter credentials into the relay build.
+Keep login codes private and do not enter credentials into the relay build.
 Chat messages wrap to their measured height; only the newest rows that fit are
 drawn, and photo thumbnails preserve their aspect ratio inside a reserved image
 area so text and images do not overlap.
