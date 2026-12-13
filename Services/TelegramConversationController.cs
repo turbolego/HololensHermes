@@ -592,6 +592,7 @@ namespace HololensHermes.Services
                         try
                         {
                             await authorization.RequestQrCodeAsync();
+                            AppLogger.Info("TelegramUI", "QR login requested");
                             if (!disposed) { SetMode(Mode.Authorizing); show("Requesting Telegram QR code..."); }
                         }
                         finally { processingAuthorization = false; }
@@ -1306,6 +1307,7 @@ namespace HololensHermes.Services
 
         private async Task AbortQrAsync()
         {
+            AppLogger.Info("TelegramUI", "QR login cancelled by user");
             abortingQr = true;
             try
             {
@@ -1373,6 +1375,7 @@ namespace HololensHermes.Services
 
         private void ReportError(string message, Exception ex)
         {
+            AppLogger.Error("TelegramUI", message, ex);
             Debug.WriteLine(message + ": " + ex);
             var telegramError = ex as TdLibException;
             string detail;

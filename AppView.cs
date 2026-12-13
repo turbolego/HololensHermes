@@ -7,6 +7,7 @@ using Windows.ApplicationModel.Core;
 using Windows.Graphics.Holographic;
 using Windows.UI.Core;
 using HololensHermes.Common;
+using HololensHermes.Services;
 
 namespace HololensHermes
 {
@@ -52,6 +53,20 @@ namespace HololensHermes
         /// </summary>
         public void Initialize(CoreApplicationView applicationView)
         {
+            AppLogger.Initialize();
+            AppLogger.Info("Lifecycle", "AppView.Initialize started");
+
+            AppDomain.CurrentDomain.UnhandledException += (sender, args) =>
+            {
+                var ex = args.ExceptionObject as Exception;
+                AppLogger.Critical("UnhandledException", "Unhandled application exception. IsTerminating=" + args.IsTerminating, ex);
+            };
+            TaskScheduler.UnobservedTaskException += (sender, args) =>
+            {
+                AppLogger.Error("UnobservedTaskException", "Unobserved task exception occurred", args.Exception);
+                args.SetObserved();
+            };
+
             applicationView.Activated += this.OnViewActivated;
 
             // Register event handlers for app lifecycle.
@@ -61,8 +76,10 @@ namespace HololensHermes
             // At this point we have access to the device and we can create device-dependent
             // resources.
             deviceResources = new DeviceResources();
+            AppLogger.Info("Lifecycle", "DeviceResources created");
 
             main = new HolographicTemplateAppMain(deviceResources);
+            AppLogger.Info("Lifecycle", "Main application object created");
         }
 
         /// <summary>
@@ -169,12 +186,14 @@ namespace HololensHermes
         /// </summary>
         private void OnViewActivated(CoreApplicationView sender, IActivatedEventArgs args)
         {
+            AppLogger.Info("Lifecycle", "Application activated");
             // Run() won't start until the CoreWindow is activated.
             sender.CoreWindow.Activate();
         }
 
         private void OnSuspending(object sender, SuspendingEventArgs args)
         {
+            AppLogger.Info("Lifecycle", "Application suspending");
             // Save app state asynchronously after requesting a deferral. Holding a deferral
             // indicates that the application is busy performing suspending operations. Be
             // aware that a deferral may not be held indefinitely; after about five seconds,
@@ -200,6 +219,7 @@ namespace HololensHermes
 
         private void OnResuming(object sender, object args)
         {
+            AppLogger.Info("Lifecycle", "Application resuming");
             // Restore any data or state that was unloaded on suspend. By default, data
             // and state are persisted when resuming from suspend. Note that this event
             // does not occur if the app was previously terminated.
@@ -208,6 +228,7 @@ namespace HololensHermes
             {
                 main.LoadAppState();
             }
+            AppLogger.Info("Lifecycle", "App state loaded on resume");
 
             //
             // TODO: Insert code here to load your app state.

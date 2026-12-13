@@ -89,6 +89,16 @@ Chat messages wrap to their measured height; only the newest rows that fit are
 drawn, and photo thumbnails preserve their aspect ratio inside a reserved image
 area so text and images do not overlap.
 
+### Diagnostic logs
+
+Logging is initialized as early as possible in `AppView.Initialize()` (before the Direct3D device and main app object are created) and writes UTF-8 lines to the app's private `LocalCacheFolder/Logs` as `HololensHermes-yyyy-MM-dd.log`. Each line is timestamped (UTC, ms), leveled (`INFO`/`WARN`/`ERROR`/`CRITICAL`), tagged with a per-session ID and a category (`Lifecycle`, `TDLib`, `TelegramAuth`, `TelegramUI`, `Startup`, `UnhandledException`), and includes full exception details. Logs rotate daily, cap a file at ~5 MB (older files are archived as `.previous.log`), and retain ~7 days. The same lines go to the Debug output.
+
+Every log line carries a session ID, so multiple runs on the same day can be told apart. Logs are best-effort: a logging failure never crashes the app and falls back to Debug output.
+
+Retrieval (HoloLens 1, via Windows Device Portal): connect to the headset's Device Portal, open **File Explorer**, navigate to the app's local storage → **LocalCache** → **Logs**, and download the relevant `.log` file. You can also enable **App Crash Dumps** in Device Portal and download dumps for crashes that don't produce a managed exception.
+
+Redaction by policy: never log the API hash, login codes, two-step password, QR links/tokens, phone numbers, database keys, session credentials, or message/media contents — log event types, result codes and exceptions instead.
+
 ### Telegram hologram attachments
 
 The TDLib client downloads incoming `.zip` documents only from the bot user
