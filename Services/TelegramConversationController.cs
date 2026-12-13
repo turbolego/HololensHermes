@@ -21,7 +21,7 @@ namespace HololensHermes.Services
         private enum Mode
         {
             ApiId, ApiHash, Authorizing, PhoneNumber, Code, Password, Chats, Viewing, Compose, Busy,
-            Settings, SettingsChangeConfirm, LogoutConfirm
+            Settings, SettingsChangeConfirm, LogoutConfirm, QrLogin
         }
 
         private readonly Action<string> show;
@@ -154,6 +154,8 @@ namespace HololensHermes.Services
                     SetMode(Mode.Viewing);
                     ShowConversation();
                 }
+                else if (mode == Mode.QrLogin)
+                    _ = AbortQrAsync();
                 return;
             }
             if (key == ConversationKey.Backspace && IsEditing())
@@ -375,6 +377,7 @@ namespace HololensHermes.Services
                 case Mode.LogoutConfirm: ShowLogoutConfirmation(); break;
                 case Mode.Authorizing: show("Connecting to Telegram..."); break;
                 case Mode.Busy: show("Telegram is working..."); break;
+                case Mode.QrLogin: show("Waiting for a scan with Telegram..."); break;
                 default: ShowInput(); break;
             }
         }
@@ -578,11 +581,26 @@ namespace HololensHermes.Services
             }
             else if (mode == Mode.PhoneNumber)
             {
-                string phone = TelegramPhoneInput.Normalize(input.ToString());
+                var typed = input.ToString().Trim();
                 input.Clear();
+                if (typed.Equals("q", StringComparison.OrdinalIgnoreCase))
+                {
+                    StartOperation(async () =>
+                    {
+                        processingAuthorization = true;
+                        try
+                        {
+                            await authorization.RequestQrCodeAsync();
+                            if (!disposed) { SetMode(Mode.Authorizing); show("Requesting Telegram QR code..."); }
+                        }
+                        finally { processingAuthorization = false; }
+                    }, Mode.PhoneNumber);
+                    return;
+                }
+                var phone = TelegramPhoneInput.Normalize(typed);
                 if (phone == null)
                 {
-                    show("Enter a valid phone number in international format, e.g. +1 5551234567.");
+                    show("Enter a valid phone number in international format (e.g. +1 5551234567), or type q to show a QR code if your screen is mirrored on a computer.");
                     return;
                 }
                 StartOperation(async () =>
@@ -724,6 +742,16 @@ namespace HololensHermes.Services
                     input.Clear();
                     SetMode(Mode.Password);
                     ShowInput();
+                }
+                else if (result.Stage == TelegramAuthorizationStage.WaitingForQrConfirmation)
+                {
+                    input.Clear();
+                    if (mode != Mode.QrLogin)
+                    {
+                        SetMode(Mode.QrLogin);
+                        ShowCurrentMode();
+                    }
+                    await ShowTelegramQrAsync(result.QrLink);
                 }
                 else if (result.Stage == TelegramAuthorizationStage.Ready)
                 {
@@ -1151,7 +1179,7 @@ namespace HololensHermes.Services
                     show("Enter your Telegram API hash:\n" + new string('*', input.Length));
                     break;
                 case Mode.PhoneNumber:
-                    show("Enter your phone number in international format (e.g. +1 5551234567):\n" + input);
+                    show("Enter your phone number in international format (e.g. +1 5551234567),\nor type q to show a QR code if your screen is mirrored on a computer:\n" + input);
                     break;
                 case Mode.Code:
                     show("Enter the login code sent to your Telegram app:\n" + new string('*', input.Length));
@@ -1256,6 +1284,44 @@ namespace HololensHermes.Services
             catch (Exception ex)
             {
                 if (!disposed) ReportError("The temporary Telegram media file could not be deleted", ex);
+            }
+        }
+
+        private async Task ShowTelegramQrAsync(string link)
+        {
+            if (string.IsNullOrWhiteSpace(link)) return;
+            if (disposed) return;
+            try
+            {
+                var bytes = await TelegramQrCode.EncodeAsync(link);
+                if (disposed) return;
+                await showImage(bytes, "Scan with Telegram: Settings > Devices > Link Desktop Device", CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                if (!disposed) ReportError("Could not render the Telegram QR code", ex);
+            }
+        }
+
+        private async Task AbortQrAsync()
+        {
+            try
+            {
+                await CloseClientAsync();
+                var credentials = credentialsStore.Load();
+                if (credentials != null)
+                    StartAuthorization(credentials);
+                else
+                {
+                    apiId = 0;
+                    input.Clear();
+                    SetMode(Mode.ApiId);
+                    ShowInput();
+                }
+            }
+            catch (Exception ex)
+            {
+                ReportError("Could not cancel the QR login", ex);
             }
         }
 

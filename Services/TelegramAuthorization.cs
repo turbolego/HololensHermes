@@ -12,6 +12,7 @@ namespace HololensHermes.Services
         WaitingForPhoneNumber,
         WaitingForCode,
         WaitingForPassword,
+        WaitingForQrConfirmation,
         Ready,
         Closing,
         Closed,
@@ -21,6 +22,8 @@ namespace HololensHermes.Services
     internal sealed class TelegramAuthorizationState
     {
         public TelegramAuthorizationStage Stage { get; set; }
+
+        public string QrLink { get; set; }
     }
 
     internal sealed class TelegramAuthorization
@@ -66,7 +69,8 @@ namespace HololensHermes.Services
             }
             else if (state is TdApi.AuthorizationStateWaitPhoneNumber)
             {
-                // No QR: ask the user for their phone number, then send a login code.
+                // Ask the user for their phone number (then send a login code).
+                // The controller also offers QR via RequestQrCodeAsync while in this state.
                 stage = TelegramAuthorizationStage.WaitingForPhoneNumber;
             }
             else if (state is TdApi.AuthorizationStateWaitCode)
@@ -75,6 +79,13 @@ namespace HololensHermes.Services
             }
             else if (state is TdApi.AuthorizationStateWaitPassword)
                 stage = TelegramAuthorizationStage.WaitingForPassword;
+            else if (state is TdApi.AuthorizationStateWaitOtherDeviceConfirmation qr)
+            {
+                // QR login: TDLib refreshes the link, so the caller re-renders the
+                // newest QrLink on every update instead of caching the first image.
+                stage = TelegramAuthorizationStage.WaitingForQrConfirmation;
+                return new TelegramAuthorizationState { Stage = stage, QrLink = qr.Link };
+            }
             else if (state is TdApi.AuthorizationStateReady)
                 stage = TelegramAuthorizationStage.Ready;
             else if (state is TdApi.AuthorizationStateClosing || state is TdApi.AuthorizationStateLoggingOut)
@@ -85,6 +96,14 @@ namespace HololensHermes.Services
                 stage = TelegramAuthorizationStage.Unsupported;
 
             return new TelegramAuthorizationState { Stage = stage };
+        }
+
+        public Task<TdApi.BaseObject> RequestQrCodeAsync()
+        {
+            if (stage != TelegramAuthorizationStage.WaitingForPhoneNumber)
+                throw new InvalidOperationException(
+                    "Telegram is not waiting for an authentication method.");
+            return client.SendAsync(new TdApi.RequestQrCodeAuthentication());
         }
 
         public Task<TdApi.BaseObject> SubmitPhoneNumberAsync(string phoneNumber)
