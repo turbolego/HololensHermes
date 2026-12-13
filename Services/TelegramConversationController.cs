@@ -720,15 +720,22 @@ namespace HololensHermes.Services
                 WriteChatLoadDiagnostic("GetChats request");
                 var result = (TdApi.Chats)await client.SendAsync(new TdApi.GetChats(new TdApi.ChatListMain(), 30));
                 WriteChatLoadDiagnostic("GetChats completed; chat count " + result.ChatIds.Count);
-                var loaded = new List<TdApi.Chat>();
-                int index = 0;
-                foreach (var id in result.ChatIds)
+                // Load per chat but never let one bad chat (deleted chat,
+                // transient TDLib error) fail the whole login-time refresh.
+                var loadResult = await TelegramChatsLoader.LoadAsync(
+                    result.ChatIds,
+                    id => LoadChatAsync(id),
+                    () => disposed);
+                if (disposed) return;
+                if (loadResult.FailedIds.Count == result.ChatIds.Count && result.ChatIds.Count > 0)
                 {
-                    index++;
-                    WriteChatLoadDiagnostic("GetChat " + index + "/" + result.ChatIds.Count + " request");
-                    loaded.Add((TdApi.Chat)await client.SendAsync(new TdApi.GetChat(id)));
-                    WriteChatLoadDiagnostic("GetChat " + index + "/" + result.ChatIds.Count + " completed");
+                    WriteChatLoadDiagnostic("All " + result.ChatIds.Count + " chats failed to load");
+                    throw new InvalidOperationException("All chats failed to load.");
                 }
+                if (loadResult.FailedIds.Count > 0)
+                    WriteChatLoadDiagnostic("Skipped " + loadResult.FailedIds.Count +
+                        " chat(s) that could not be loaded");
+                var loaded = loadResult.Loaded;
                 if (disposed) return;
                 WriteChatLoadDiagnostic("Applying loaded chats");
                 chats.Clear();
@@ -753,6 +760,11 @@ namespace HololensHermes.Services
                     ", HRESULT 0x" + ex.HResult.ToString("X8"));
                 throw;
             }
+        }
+
+        private async Task<TdApi.Chat> LoadChatAsync(long chatId)
+        {
+            return (TdApi.Chat)await client.SendAsync(new TdApi.GetChat(chatId));
         }
 
         private void WriteChatLoadDiagnostic(string stage)
