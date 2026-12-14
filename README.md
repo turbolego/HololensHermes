@@ -148,8 +148,9 @@ engine.
 ## Telegram Login and Controls
 
 Build TDLib as described in [Build](#build) (or see
-[AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md)). A Bluetooth keyboard is
-required.
+[AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md)). The native HoloLens
+keyboard should appear when a text-entry field is focused; a Bluetooth
+keyboard remains a useful fallback.
 
 **Credentials.** On first use, enter your Telegram **API ID and API hash**
 (application credentials from my.telegram.org). The hash and any two-step
