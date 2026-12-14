@@ -105,7 +105,19 @@ namespace HololensHermes.Services
             // The focused TextBox is the input scope; this is a best-effort
             // explicit request for systems that do not auto-show on programmatic
             // focus. It should succeed now, unlike with the CoreText-only approach.
-            bool paneShown = inputPane == null || inputPane.TryShow();
+            bool paneShown = true;
+            if (inputPane != null)
+            {
+                try
+                {
+                    paneShown = inputPane.TryShow();
+                }
+                catch (Exception ex)
+                {
+                    paneShown = false;
+                    AppLogger.Warning("InputPanel", "InputPane.TryShow failed: " + ex.Message);
+                }
+            }
             AppLogger.Info("InputPanel",
                 "Input panel shown; text length=" + currentText.Length +
                 ", popup=" + popup.IsOpen + ", focused=" + focused +
