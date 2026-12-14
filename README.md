@@ -202,6 +202,19 @@ For device diagnosis, the prompt appends `[input panel: popup=on focus=on
 pane=shown]` while the panel is open, and a watchdog retries `TryShow`/focus
 if the system pane does not report showing within 1.5 s.
 
+**Device test (v1.0.36.0).** Sideload
+[HololensHermes_1.0.36.0_x86.msix](https://github.com/turbolego/HololensHermes/releases/download/v1.0.36.0/HololensHermes_1.0.36.0_x86.msix),
+open the app, reach the API ID prompt, and tap the field. The prompt appends
+the panel state; the system keyboard should appear. If it does not:
+
+- `pane=shown` + no keyboard → the input scope works; the issue is system or
+  foreground behavior (test with the app in the foreground and fullscreen).
+- `waiting` or `focus=off` → the panel is not engaging; the `InputPanel` log
+  lines (`Input panel shown`, `Retry TryShow/focus`, `System keyboard
+  showing/hiding`) show why.
+
+Retrieve the log via Device Portal → LocalCache → Logs.
+
 Messages wrap to their measured height; only the newest rows that fit are
 drawn, and photo thumbnails preserve their aspect ratio inside a reserved image
 area so text and images do not overlap. Keep login codes private; do not enter
