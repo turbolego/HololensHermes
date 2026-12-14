@@ -87,21 +87,21 @@ namespace HololensHermes.Tests
         }
 
         [Fact]
-        public void FocusedCoreTextUsesOnlyItsCharacterEvents()
+        public void FocusedInputPanelUsesOnlyItsCharacterEvents()
         {
             var received = new List<string>();
             var router = new TextEntryInputRouter(() => true,
                 code => received.Add(char.ConvertFromUtf32((int)code)));
 
             router.WindowCharacterReceived('4');
-            router.CoreTextCharacterReceived('4');
+            router.PanelCharacterReceived('4');
             router.WindowCharacterReceived('4');
-            router.CoreTextCharacterReceived('4');
+            router.PanelCharacterReceived('4');
             Assert.Equal(new[] { "4", "4" }, received);
         }
 
         [Fact]
-        public void UnfocusedCoreTextAllowsPhysicalKeyboardFallback()
+        public void UnfocusedInputPanelAllowsPhysicalKeyboardFallback()
         {
             var focused = false;
             var received = new List<string>();
@@ -111,7 +111,7 @@ namespace HololensHermes.Tests
             router.WindowCharacterReceived('1');
             focused = true;
             router.WindowCharacterReceived('2');
-            router.CoreTextCharacterReceived('2');
+            router.PanelCharacterReceived('2');
             focused = false;
             router.WindowCharacterReceived('3');
 
