@@ -54,6 +54,8 @@ namespace HololensHermes
         private readonly ConcurrentQueue<bool> pendingHologramRemovals = new ConcurrentQueue<bool>();
         private readonly ConcurrentQueue<Action> pendingConversationUiActions = new ConcurrentQueue<Action>();
         private readonly ConcurrentQueue<Action> pendingTextEntryPanelUpdates = new ConcurrentQueue<Action>();
+        private string _lastPromptText = string.Empty;
+        private bool _lastRenderWasPrompt;
 #if TDLIB
         private TelegramConversationController conversationController;
         private HoloTextEntryPanel textEntryPanel;
@@ -169,6 +171,7 @@ namespace HololensHermes
             textEntryPanel.CharacterReceived += textEntryInputRouter.PanelCharacterReceived;
             textEntryPanel.KeyPressed += HandleConversationKey;
             textEntryPanel.UiOperationFailed += ReportTextEntryPanelFailure;
+            textEntryPanel.StatusChanged += OnInputPanelStatusChanged;
             // The hidden TextBox input scope must not be created before the
             // CoreWindow is activated (the controller constructor fires an
             // editing-state notification synchronously). Attach the CoreWindow
@@ -331,8 +334,8 @@ namespace HololensHermes
 
 #if DRAW_SAMPLE_CONTENT
                 conversationController.Update();
-                ApplyPendingConversationUiActions();
                 ApplyPendingTextEntryPanelUpdates();
+                ApplyPendingConversationUiActions();
                 if (stationaryReferenceFrame != null)
                 {
                     // Check for new input state since the last frame.
@@ -660,13 +663,38 @@ namespace HololensHermes
 
         public void ShowConversationText(string text)
         {
-            pendingConversationUiActions.Enqueue(() => conversationPanelRenderer?.SetText(text));
+            _lastPromptText = text;
+            _lastRenderWasPrompt = true;
+            pendingConversationUiActions.Enqueue(() =>
+            {
+                // While the input panel is open, show its state on the hologram
+                // so a device test can distinguish "panel not engaging" from
+                // "panel engaged but the system keyboard did not appear".
+                string display = text;
+                if (textEntryPanel != null && textEntryPanel.IsInputOpen)
+                    display = text + "\n[input panel: " + textEntryPanel.Status + "]";
+                conversationPanelRenderer?.SetText(display);
+            });
         }
 
         public void ShowTelegramConversation(string title, string instructions, IList<TelegramMessagePreview> messages)
         {
+            _lastRenderWasPrompt = false;
             pendingConversationUiActions.Enqueue(() =>
                 conversationPanelRenderer?.SetConversation(title, instructions, messages));
+        }
+
+        private void OnInputPanelStatusChanged()
+        {
+            if (!_lastRenderWasPrompt) return;
+            string text = _lastPromptText;
+            pendingConversationUiActions.Enqueue(() =>
+            {
+                string display = text;
+                if (textEntryPanel != null && textEntryPanel.IsInputOpen)
+                    display = text + "\n[input panel: " + textEntryPanel.Status + "]";
+                conversationPanelRenderer?.SetText(display);
+            });
         }
 
         private void ApplyPendingConversationUiActions()

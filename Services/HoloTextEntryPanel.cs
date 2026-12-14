@@ -46,8 +46,23 @@ namespace HololensHermes.Services
         private string pendingShowText = string.Empty;
         private string relayedText = string.Empty;
         private bool hasFocus;
+        private bool paneShowing;
+        private DispatcherTimer paneRetryTimer;
+        private int paneRetryAttempts;
 
         public bool HasFocus { get { return hasFocus; } }
+
+        public bool IsInputOpen { get { return popup != null && popup.IsOpen; } }
+
+        public string Status
+        {
+            get
+            {
+                if (!IsInputOpen) return "hidden";
+                return "popup=on focus=" + (hasFocus ? "on" : "off") +
+                    " pane=" + (paneShowing ? "shown" : "waiting");
+            }
+        }
 
         /// <summary>A code point typed into the panel (or a physical keyboard while it has focus).</summary>
         public event Action<uint> CharacterReceived;
@@ -57,6 +72,9 @@ namespace HololensHermes.Services
 
         /// <summary>Reports failures while dispatching or applying text input updates.</summary>
         public event Action<string, Exception> UiOperationFailed;
+
+        /// <summary>Raised when the panel/open/focus/pane state changes, for on-device diagnostics.</summary>
+        public event Action StatusChanged;
 
         public void AttachToWindow(CoreWindow coreWindow)
         {
@@ -124,6 +142,8 @@ namespace HololensHermes.Services
                 "Input panel shown; text length=" + currentText.Length +
                 ", popup=" + popup.IsOpen + ", focused=" + focused +
                 ", inputPane=" + (paneShown ? "shown" : "rejected"));
+            SchedulePaneRetry();
+            NotifyStatusChanged();
         }
 
         /// <summary>Dismisses the system input panel by clearing the input scope.</summary>
@@ -145,6 +165,9 @@ namespace HololensHermes.Services
                 }
 
                 hasFocus = false;
+                if (paneRetryTimer != null) paneRetryTimer.Stop();
+                paneShowing = false;
+                NotifyStatusChanged();
             });
         }
 
@@ -197,11 +220,13 @@ namespace HololensHermes.Services
             {
                 hasFocus = true;
                 AppLogger.Info("InputPanel", "TextBox got focus");
+                NotifyStatusChanged();
             };
             input.LostFocus += (s, e) =>
             {
                 hasFocus = false;
                 AppLogger.Info("InputPanel", "TextBox lost focus");
+                NotifyStatusChanged();
             };
 
             // Diagnostics only: the focused TextBox should drive the pane
@@ -209,8 +234,8 @@ namespace HololensHermes.Services
             inputPane = InputPane.GetForCurrentView();
             if (inputPane != null)
             {
-                inputPane.Showing += (s, e) => AppLogger.Info("InputPanel", "System keyboard showing");
-                inputPane.Hiding += (s, e) => AppLogger.Info("InputPanel", "System keyboard hiding");
+                inputPane.Showing += OnInputPaneShowing;
+                inputPane.Hiding += OnInputPaneHiding;
             }
             else
             {
@@ -268,6 +293,65 @@ namespace HololensHermes.Services
                     // Text keys and Backspace flow through TextChanged.
                     break;
             }
+        }
+
+        private void OnPaneRetryTick()
+        {
+            if (paneRetryTimer != null) paneRetryTimer.Stop();
+            if (!IsInputOpen || !hasFocus) return;
+            if (paneShowing)
+            {
+                AppLogger.Info("InputPanel", "Input pane appeared");
+                return;
+            }
+            if (paneRetryAttempts >= 2)
+            {
+                AppLogger.Warning("InputPanel", "Input pane still not showing after retries");
+                return;
+            }
+
+            paneRetryAttempts++;
+            AppLogger.Warning("InputPanel",
+                "Input pane not visible; retrying TryShow/focus (attempt " + paneRetryAttempts + ")");
+            bool accepted = inputPane == null || inputPane.TryShow();
+            bool focused = input.Focus(FocusState.Programmatic);
+            hasFocus = focused;
+            AppLogger.Info("InputPanel",
+                "Retry TryShow/focus accepted=" + accepted + " focused=" + focused);
+            if (paneRetryTimer != null) paneRetryTimer.Start();
+        }
+
+        private void SchedulePaneRetry()
+        {
+            if (paneRetryTimer == null)
+            {
+                paneRetryTimer = new DispatcherTimer();
+                paneRetryTimer.Interval = TimeSpan.FromMilliseconds(1500);
+                paneRetryTimer.Tick += (s, e) => OnPaneRetryTick();
+            }
+            paneRetryAttempts = 0;
+            paneRetryTimer.Start();
+            AppLogger.Info("InputPanel", "Input pane show watchdog started");
+        }
+
+        private void OnInputPaneShowing(InputPane sender, InputPaneVisibilityEventArgs args)
+        {
+            paneShowing = true;
+            if (paneRetryTimer != null) paneRetryTimer.Stop();
+            AppLogger.Info("InputPanel", "System keyboard showing");
+            NotifyStatusChanged();
+        }
+
+        private void OnInputPaneHiding(InputPane sender, InputPaneVisibilityEventArgs args)
+        {
+            paneShowing = false;
+            AppLogger.Info("InputPanel", "System keyboard hiding");
+            NotifyStatusChanged();
+        }
+
+        private void NotifyStatusChanged()
+        {
+            StatusChanged?.Invoke();
         }
 
         private void RunOnUiThread(string operation, Action action)

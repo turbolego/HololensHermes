@@ -79,7 +79,9 @@ Those pieces are not yet connected into a working Hermes agent interface:
   to the existing `HandleConversationKey` / `HandleConversationCharacter`
   pipeline; Backspace is relayed as a single code-point deletion from
   `TextChanged`. The diff logic lives in `TextEntryDelta` (UWP-free, covered
-  by `TextEntryDeltaTests`). On-device panel behavior is not yet verified on
+  by `TextEntryDeltaTests`). The prompt appends the panel state while the
+  panel is open, and a watchdog retries `TryShow`/focus if the system pane
+  does not report showing. On-device panel behavior is not yet verified on
   HoloLens hardware.
 - Incoming ZIP hologram documents are bounded and validated before rendering.
   The receiver imports only incoming documents whose sender is the bot user
