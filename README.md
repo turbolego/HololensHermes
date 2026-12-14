@@ -198,6 +198,10 @@ an input scope in a zero-XAML app, so the system keyboard never appeared even
 though `InputPane.TryShow()` reported success. The hidden focused TextBox is
 the supported input scope.
 
+For device diagnosis, the prompt appends `[input panel: popup=on focus=on
+pane=shown]` while the panel is open, and a watchdog retries `TryShow`/focus
+if the system pane does not report showing within 1.5 s.
+
 Messages wrap to their measured height; only the newest rows that fit are
 drawn, and photo thumbnails preserve their aspect ratio inside a reserved image
 area so text and images do not overlap. Keep login codes private; do not enter
