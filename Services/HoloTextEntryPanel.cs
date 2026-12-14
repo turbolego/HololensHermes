@@ -24,6 +24,9 @@ namespace HololensHermes.Services
         private bool pendingShowRequested;
         private bool windowReady;
         private bool focusEntered;
+        private bool layoutTraceLogged;
+
+        public bool HasFocus { get { return focusEntered; } }
 
         /// <summary>A code point typed into the panel or a physical keyboard.</summary>
         public event Action<uint> CharacterReceived;
@@ -46,19 +49,36 @@ namespace HololensHermes.Services
             RunOnUiThread("Set window ready", () => windowReady = ready);
         }
 
+        public void OnWindowBackspace()
+        {
+            if (!focusEntered) return;
+            try
+            {
+                SetRelayedText(TextEntryDelta.RemoveLastCodePoint(relayedText));
+            }
+            catch (Exception ex)
+            {
+                ReportUiOperationFailure("Synchronize physical backspace", ex);
+            }
+        }
+
         /// <summary>Shows the system input panel with the current input buffer.</summary>
         public void Show(string currentText)
         {
             string text = currentText ?? string.Empty;
+            AppLogger.Info("InputPanel", "Show requested; text length=" + text.Length);
             RunOnUiThread("Show input panel", () => ShowOnUiThread(text));
         }
 
         private void ShowOnUiThread(string currentText)
         {
+            AppLogger.Info("InputPanel", "Applying show request; window ready=" + windowReady +
+                "; focus entered=" + focusEntered);
             if (!windowReady)
             {
                 pendingShowText = currentText;
                 pendingShowRequested = true;
+                AppLogger.Info("InputPanel", "Show request queued until window activation");
                 return;
             }
 
@@ -66,8 +86,10 @@ namespace HololensHermes.Services
             SetRelayedText(currentText);
             if (focusEntered) return;
 
+            AppLogger.Info("InputPanel", "Notifying CoreText focus enter");
             editContext.NotifyFocusEnter();
             focusEntered = true;
+            AppLogger.Info("InputPanel", "CoreText focus enter completed");
         }
 
         /// <summary>Dismisses the system input panel.</summary>
@@ -88,6 +110,7 @@ namespace HololensHermes.Services
             RunOnUiThread("Handle window activation", () =>
             {
                 windowReady = true;
+                AppLogger.Info("InputPanel", "CoreWindow activated");
                 if (!pendingShowRequested) return;
 
                 pendingShowRequested = false;
@@ -99,6 +122,7 @@ namespace HololensHermes.Services
         {
             if (editContext != null) return;
 
+            AppLogger.Info("InputPanel", "Creating CoreText edit context");
             editContext = CoreTextServicesManager.GetForCurrentView().CreateEditContext();
             editContext.Name = "HololensHermes";
             editContext.InputPaneDisplayPolicy = CoreTextInputPaneDisplayPolicy.Automatic;
@@ -108,6 +132,7 @@ namespace HololensHermes.Services
             editContext.SelectionUpdating += OnSelectionUpdating;
             editContext.LayoutRequested += OnLayoutRequested;
             editContext.FocusRemoved += OnFocusRemoved;
+            AppLogger.Info("InputPanel", "CoreText edit context callbacks attached");
         }
 
         private void SetRelayedText(string text)
@@ -170,18 +195,26 @@ namespace HololensHermes.Services
 
         private void OnLayoutRequested(CoreTextEditContext sender, CoreTextLayoutRequestedEventArgs args)
         {
+            if (!layoutTraceLogged)
+                AppLogger.Info("InputPanel", "CoreText layout requested");
+
             var bounds = window.Bounds;
             var screenCaret = new Rect(
                 bounds.X + bounds.Width / 2,
                 bounds.Y + bounds.Height / 2,
                 1,
                 1);
-            var visualCaret = new Rect(bounds.Width / 2, bounds.Height / 2, 1, 1);
 
+            // HoloLens 1 terminates the app after this callback if visual-pixel
+            // bounds are also populated. Supply screen-space LayoutBounds only.
             args.Request.LayoutBounds.ControlBounds = screenCaret;
             args.Request.LayoutBounds.TextBounds = screenCaret;
-            args.Request.LayoutBoundsVisualPixels.ControlBounds = visualCaret;
-            args.Request.LayoutBoundsVisualPixels.TextBounds = visualCaret;
+
+            if (!layoutTraceLogged)
+            {
+                layoutTraceLogged = true;
+                AppLogger.Info("InputPanel", "CoreText caret bounds supplied");
+            }
         }
 
         private void OnFocusRemoved(CoreTextEditContext sender, object args)

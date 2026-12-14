@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using HololensHermes.Services;
 using Xunit;
@@ -83,6 +84,46 @@ namespace HololensHermes.Tests
         {
             var ops = Ops("a", "a\U0001F600");
             Assert.Equal(new[] { (TextEntryDelta.OpKind.Character, 0x1F600u) }, ops);
+        }
+
+        [Fact]
+        public void FocusedCoreTextUsesOnlyItsCharacterEvents()
+        {
+            var received = new List<string>();
+            var router = new TextEntryInputRouter(() => true,
+                code => received.Add(char.ConvertFromUtf32((int)code)));
+
+            router.WindowCharacterReceived('4');
+            router.CoreTextCharacterReceived('4');
+            router.WindowCharacterReceived('4');
+            router.CoreTextCharacterReceived('4');
+            Assert.Equal(new[] { "4", "4" }, received);
+        }
+
+        [Fact]
+        public void UnfocusedCoreTextAllowsPhysicalKeyboardFallback()
+        {
+            var focused = false;
+            var received = new List<string>();
+            var router = new TextEntryInputRouter(() => focused,
+                code => received.Add(char.ConvertFromUtf32((int)code)));
+
+            router.WindowCharacterReceived('1');
+            focused = true;
+            router.WindowCharacterReceived('2');
+            router.CoreTextCharacterReceived('2');
+            focused = false;
+            router.WindowCharacterReceived('3');
+
+            Assert.Equal(new[] { "1", "2", "3" }, received);
+        }
+
+        [Fact]
+        public void WindowBackspaceRemovesOneCodePoint()
+        {
+            Assert.Equal("", TextEntryDelta.RemoveLastCodePoint(""));
+            Assert.Equal("1", TextEntryDelta.RemoveLastCodePoint("12"));
+            Assert.Equal("1", TextEntryDelta.RemoveLastCodePoint("1\U0001F600"));
         }
     }
 }

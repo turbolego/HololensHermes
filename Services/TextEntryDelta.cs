@@ -75,10 +75,41 @@ namespace HololensHermes.Services
             return ops;
         }
 
+        public static string RemoveLastCodePoint(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            int count = text.Length > 1 && char.IsLowSurrogate(text[text.Length - 1]) &&
+                char.IsHighSurrogate(text[text.Length - 2]) ? 2 : 1;
+            return text.Substring(0, text.Length - count);
+        }
+
         private static bool IsHighSurrogateAt(string text, int index)
         {
             return index < text.Length - 1 &&
                 char.IsHighSurrogate(text[index]) && char.IsLowSurrogate(text[index + 1]);
+        }
+    }
+
+    internal sealed class TextEntryInputRouter
+    {
+        private readonly Func<bool> coreTextFocused;
+        private readonly Action<uint> characterReceived;
+
+        public TextEntryInputRouter(Func<bool> coreTextFocused, Action<uint> characterReceived)
+        {
+            this.coreTextFocused = coreTextFocused ?? throw new ArgumentNullException(nameof(coreTextFocused));
+            this.characterReceived = characterReceived ?? throw new ArgumentNullException(nameof(characterReceived));
+        }
+
+        public void WindowCharacterReceived(uint codePoint)
+        {
+            // A focused CoreText context receives the same physical keystrokes.
+            if (!coreTextFocused()) characterReceived(codePoint);
+        }
+
+        public void CoreTextCharacterReceived(uint codePoint)
+        {
+            characterReceived(codePoint);
         }
     }
 }

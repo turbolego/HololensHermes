@@ -57,6 +57,7 @@ namespace HololensHermes
 #if TDLIB
         private TelegramConversationController conversationController;
         private HoloTextEntryPanel textEntryPanel;
+        private TextEntryInputRouter textEntryInputRouter;
 #else
         private ConversationController conversationController;
 #endif
@@ -64,8 +65,6 @@ namespace HololensHermes
 
         private SpatialInputHandler spatialInputHandler;
         private CompassService compassService;
-        private LocationService locationService;
-        private LocationEstimate latestLocationEstimate;
         private GuidanceFeedbackService guidanceFeedbackService;
         private NavigationRoute activeRoute;
         private int activeWaypointIndex;
@@ -164,8 +163,11 @@ namespace HololensHermes
             conversationSpeechService = new GuidanceFeedbackService();
 #if TDLIB
             textEntryPanel = new HoloTextEntryPanel();
-            textEntryPanel.CharacterReceived += code => HandleConversationCharacter(code);
-            textEntryPanel.KeyPressed += key => HandleConversationKey(key);
+            textEntryInputRouter = new TextEntryInputRouter(
+                () => textEntryPanel.HasFocus,
+                HandleConversationCharacter);
+            textEntryPanel.CharacterReceived += textEntryInputRouter.CoreTextCharacterReceived;
+            textEntryPanel.KeyPressed += HandleConversationKey;
             textEntryPanel.UiOperationFailed += ReportTextEntryPanelFailure;
             // The Core Text context must not be created before the CoreWindow
             // is activated (the controller constructor fires an editing-state
@@ -187,6 +189,8 @@ namespace HololensHermes
                 conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService(),
                 (editing, text) =>
                 {
+                    AppLogger.Info("InputPanel", "Editing state changed; editing=" + editing +
+                        "; text length=" + (text == null ? 0 : text.Length));
                     pendingTextEntryPanelUpdates.Enqueue(() =>
                     {
                         if (editing) textEntryPanel.Show(text);
@@ -208,12 +212,7 @@ namespace HololensHermes
             compassService = new CompassService();
             compassService.Initialize();
 
-            // Windows reports a coordinate plus an uncertainty radius. This
-            // estimate is used only to select a candidate venue; calibration and
-            // spatial anchors remain the source of truth for indoor placement.
-            locationService = new LocationService();
             guidanceFeedbackService = new GuidanceFeedbackService();
-            var locationRefresh = RefreshLocationEstimateAsync();
 #endif
 
             if (canGetDefaultHolographicDisplay)
@@ -628,6 +627,27 @@ namespace HololensHermes
             conversationController?.CharacterReceived(character);
         }
 
+        public void HandleWindowCharacter(uint character)
+        {
+#if TDLIB
+            if (textEntryInputRouter != null)
+            {
+                textEntryInputRouter.WindowCharacterReceived(character);
+                return;
+            }
+#endif
+            HandleConversationCharacter(character);
+        }
+
+        public void HandleWindowKey(Windows.System.VirtualKey key)
+        {
+#if TDLIB
+            if (key == Windows.System.VirtualKey.Back)
+                textEntryPanel?.OnWindowBackspace();
+#endif
+            HandleConversationKey(key);
+        }
+
         public void CancelConversation()
         {
             conversationController?.Cancel();
@@ -669,6 +689,7 @@ namespace HololensHermes
 
         private void ReportTextEntryPanelFailure(string operation, Exception exception)
         {
+            AppLogger.Error("InputPanel", operation, exception);
             Debug.WriteLine("HoloLens text-entry panel update failed during " +
                 operation + ": " + exception);
             ShowConversationText("HoloLens keyboard failed during " + operation + " (" + exception.GetType().Name +
@@ -749,19 +770,6 @@ namespace HololensHermes
             if (hologramModelRenderer != null) InitializeHologramModelRenderer();
             if (conversationPanelRenderer != null) InitializeConversationPanel();
 #endif
-        }
-
-        /// <summary>
-        /// Retrieves a recent coarse location estimate without blocking the
-        /// holographic frame loop. A missing or low-quality estimate is retained
-        /// as unavailable so no venue can be selected accidentally.
-        /// </summary>
-        private async Task RefreshLocationEstimateAsync()
-        {
-            if (locationService == null)
-                return;
-
-            latestLocationEstimate = await locationService.GetCurrentEstimateAsync(default(System.Threading.CancellationToken));
         }
 
         /// <summary>

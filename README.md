@@ -177,6 +177,19 @@ cannot be reliably cancelled). Left/right arrows page the panel. Photo, Voice,
 Chats, Image/Text, Next, and Settings are also reachable by gaze and air tap.
 Incoming text is spoken automatically.
 
+While CoreText has focus, text is handled through its edit context rather than
+also applying CoreWindow character events. Physical Backspace is handled by
+CoreWindow and synchronized with CoreText. Physical character events remain
+the fallback when the context is not focused; keyboard shortcuts continue to
+use CoreWindow.
+
+**HoloLens 1 startup compatibility.** The CoreText layout callback supplies
+screen-space `LayoutBounds` only. Also populating `LayoutBoundsVisualPixels`
+reproduced a native app termination on emulator OS 17763.134 immediately after
+the first keyboard layout request, without a managed exception. Removing those
+visual-pixel writes preserves automatic input-panel focus and allows startup to
+reach the phone-number prompt.
+
 Messages wrap to their measured height; only the newest rows that fit are
 drawn, and photo thumbnails preserve their aspect ratio inside a reserved image
 area so text and images do not overlap. Keep login codes private; do not enter

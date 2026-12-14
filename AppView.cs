@@ -133,23 +133,31 @@ namespace HololensHermes
         /// </summary>
         public void Run()
         {
-            while (!windowClosed)
+            try
             {
-                if (windowVisible && (null != holographicSpace))
+                while (!windowClosed)
                 {
-                    CoreWindow.GetForCurrentThread().Dispatcher.ProcessEvents(CoreProcessEventsOption.ProcessAllIfPresent);
-                    
-                    HolographicFrame frame = main.Update();
-
-                    if (main.Render(frame))
+                    if (windowVisible && (null != holographicSpace))
                     {
-                        deviceResources.Present(ref frame);
+                        CoreWindow.GetForCurrentThread().Dispatcher.ProcessEvents(CoreProcessEventsOption.ProcessAllIfPresent);
+
+                        HolographicFrame frame = main.Update();
+
+                        if (main.Render(frame))
+                        {
+                            deviceResources.Present(ref frame);
+                        }
+                    }
+                    else
+                    {
+                        CoreWindow.GetForCurrentThread().Dispatcher.ProcessEvents(CoreProcessEventsOption.ProcessOneAndAllPending);
                     }
                 }
-                else
-                {
-                    CoreWindow.GetForCurrentThread().Dispatcher.ProcessEvents(CoreProcessEventsOption.ProcessOneAndAllPending);
-                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Critical("FrameLoop", "Application frame loop failed", ex);
+                throw;
             }
         }
 
@@ -262,12 +270,12 @@ namespace HololensHermes
             else if (args.VirtualKey == Windows.System.VirtualKey.Right)
                 main?.ChangeConversationPage(1);
             else
-                main?.HandleConversationKey(args.VirtualKey);
+                main?.HandleWindowKey(args.VirtualKey);
         }
 
         private void OnCharacterReceived(CoreWindow sender, CharacterReceivedEventArgs args)
         {
-            main?.HandleConversationCharacter(args.KeyCode);
+            main?.HandleWindowCharacter(args.KeyCode);
         }
 
         private void OnPointerPressed(CoreWindow sender, PointerEventArgs args)
