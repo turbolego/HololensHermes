@@ -8,6 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using HololensHermes.Models;
 using Windows.Graphics.Imaging;
+using Windows.Media.Core;
+using Windows.Media.Playback;
 using Windows.Storage;
 using Windows.Storage.Streams;
 using TdApi = Telegram.Td.Api;
@@ -17,6 +19,9 @@ namespace HololensHermes.Services
     internal sealed class TelegramConversationController : IDisposable
     {
         private const int MaxPhotoThumbnailBytes = 512 * 1024;
+        private const int VoicePlaybackMaxBytes = 32 * 1024 * 1024;
+
+        private readonly MediaPlayer voicePlayer = new MediaPlayer();
 
         private enum Mode
         {
@@ -921,6 +926,14 @@ namespace HololensHermes.Services
                 SpeakMessage(text.Text.Text);
             if (isNew && speakIncoming && !message.IsOutgoing && IsHologramDocument(message))
                 QueueHologramDownload(message);
+            var voice = message.Content as TdApi.MessageVoiceNote;
+            if (isNew && !message.IsOutgoing && voice != null)
+            {
+                _ = PlayVoiceMessageAsync(voice);
+                var caption = voice.Caption?.Text;
+                if (!string.IsNullOrWhiteSpace(caption))
+                    SpeakMessage(caption); // TTS fallback: reply is heard even if Ogg/Opus audio can't play
+            }
         }
 
         private async void SpeakMessage(string text)
@@ -941,10 +954,12 @@ namespace HololensHermes.Services
                 var content = message.Content as TdApi.MessageText;
                 var photo = message.Content as TdApi.MessagePhoto;
                 var document = message.Content as TdApi.MessageDocument;
+                var voice = message.Content as TdApi.MessageVoiceNote;
                 var text = content != null && content.Text != null ? content.Text.Text :
                     photo != null && photo.Caption != null && !string.IsNullOrEmpty(photo.Caption.Text)
                         ? "[photo] " + photo.Caption.Text :
                     photo != null ? "[photo]" :
+                    voice != null ? "[voice]" :
                     IsHologramDocument(message) ? ModelMessageText(message, document) : "[media]";
                 if (message.SendingState != null) text += " (sending)";
                 var key = Tuple.Create(message.ChatId, message.Id);
@@ -1349,6 +1364,42 @@ namespace HololensHermes.Services
             if (!disposed) { SetMode(Mode.Viewing); showingImage = true; }
         }
 
+        /// <summary>
+        /// Plays an incoming Telegram voice note (Opus in OGG) through the media player.
+        /// Failures are logged and surfaced in the transcript so playback problems
+        /// never block text replies or speech synthesis.
+        /// </summary>
+        private async Task PlayVoiceMessageAsync(TdApi.MessageVoiceNote voice)
+        {
+            try
+            {
+                if (disposed || voice?.VoiceNote?.Voice == null) return;
+                var bytes = await DownloadFileBytesAsync(voice.VoiceNote.Voice.Id, VoicePlaybackMaxBytes);
+                if (disposed) return;
+                var fileName = "hermes-voice-" + voice.VoiceNote.Voice.Id + ".ogg";
+                var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(
+                    fileName, CreationCollisionOption.ReplaceExisting);
+                using (var output = await file.OpenAsync(FileAccessMode.ReadWrite))
+                {
+                    using (var writer = new DataWriter(output.GetOutputStreamAt(0)))
+                    {
+                        writer.WriteBytes(bytes);
+                        await writer.StoreAsync();
+                        await writer.FlushAsync();
+                    }
+                }
+                if (disposed) return;
+                voicePlayer.Source = MediaSource.CreateFromUri(new Uri(file.Path));
+                voicePlayer.Play();
+            }
+            catch (Exception ex)
+            {
+                if (disposed) return;
+                AppLogger.Error("TelegramVoicePlayback", "Could not play voice message", ex);
+                show("Voice message could not be played on this device.");
+            }
+        }
+
         private async Task<byte[]> DownloadFileBytesAsync(int fileId, int maxBytes)
         {
             var downloaded = (TdApi.File)await client.SendAsync(new TdApi.DownloadFile(
@@ -1412,6 +1463,7 @@ namespace HololensHermes.Services
             failedPhotoThumbnails.Clear();
             sendTracker.Clear();
             stopSpeech();
+            voicePlayer.Dispose();
             if (client != null) client.Dispose();
         }
     }
