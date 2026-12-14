@@ -148,8 +148,9 @@ engine.
 ## Telegram Login and Controls
 
 Build TDLib as described in [Build](#build) (or see
-[AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md)). A Bluetooth keyboard is
-required.
+[AGENT_INTERFACE_PLAN.md](./AGENT_INTERFACE_PLAN.md)). The native HoloLens
+keyboard should appear when a text-entry field is focused; a Bluetooth
+keyboard remains a useful fallback.
 
 **Credentials.** On first use, enter your Telegram **API ID and API hash**
 (application credentials from my.telegram.org). The hash and any two-step
@@ -177,20 +178,25 @@ cannot be reliably cancelled). Left/right arrows page the panel. Photo, Voice,
 Chats, Image/Text, Next, and Settings are also reachable by gaze and air tap.
 Incoming text is spoken automatically.
 
-While CoreText has focus, text is handled through its edit context rather than
-also applying CoreWindow character events. Physical Backspace is handled by
-CoreWindow and synchronized with CoreText. Physical character events remain
-the fallback when the context is not focused; keyboard shortcuts continue to
-use CoreWindow.
+While the hidden TextBox has focus, text is handled through the TextBox's
+TextChanged/PreviewKeyDown events; CoreWindow character/key events are ignored
+to avoid duplicates. Backspace arrives as one code-point deletion from
+TextChanged; Enter/Escape/F1-F7 are relayed from PreviewKeyDown. When the panel
+does not have focus, CoreWindow events remain the fallback and keyboard
+shortcuts work normally.
 
-**HoloLens 1 startup compatibility.** The CoreText layout callback supplies
-screen-space `LayoutBounds` only. Also populating `LayoutBoundsVisualPixels`
-reproduced a native app termination on emulator OS 17763.134 immediately after
-the first keyboard layout request, without a managed exception. Removing those
-visual-pixel writes preserves input-panel focus and allows startup to reach the
-phone-number prompt. The app explicitly requests the system input pane; Windows
-can accept that request without showing a soft keyboard when a hardware keyboard
-is available.
+**Input scope.** The app is Direct3D-only with no XAML tree, so the system
+keyboard only appears once a focused editable XAML control exists.
+`HoloTextEntryPanel` hosts a 1x1 invisible TextBox in a Popup; the popup is
+composited to the app's 2D window (which HoloLens never shows) and exists only
+to own the input scope. The popup is created and focused after CoreWindow
+activation; show requests before activation are queued. The TextBox text is
+kept in sync with the controller's input buffer via `TextEntryDelta`.
+
+**Why a TextBox.** An earlier CoreText edit-context approach could not create
+an input scope in a zero-XAML app, so the system keyboard never appeared even
+though `InputPane.TryShow()` reported success. The hidden focused TextBox is
+the supported input scope.
 
 Messages wrap to their measured height; only the newest rows that fit are
 drawn, and photo thumbnails preserve their aspect ratio inside a reserved image

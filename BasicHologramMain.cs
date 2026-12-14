@@ -166,19 +166,21 @@ namespace HololensHermes
             textEntryInputRouter = new TextEntryInputRouter(
                 () => textEntryPanel.HasFocus,
                 HandleConversationCharacter);
-            textEntryPanel.CharacterReceived += textEntryInputRouter.CoreTextCharacterReceived;
+            textEntryPanel.CharacterReceived += textEntryInputRouter.PanelCharacterReceived;
             textEntryPanel.KeyPressed += HandleConversationKey;
             textEntryPanel.UiOperationFailed += ReportTextEntryPanelFailure;
-            // The Core Text context must not be created before the CoreWindow
-            // is activated (the controller constructor fires an editing-state
-            // notification synchronously). Attach the CoreWindow now and
-            // register for its Activated event; early Show() calls are queued.
+            // The hidden TextBox input scope must not be created before the
+            // CoreWindow is activated (the controller constructor fires an
+            // editing-state notification synchronously). Attach the CoreWindow
+            // now and register for its Activated event; early Show() calls are
+            // queued and flushed by OnWindowActivated().
             textEntryPanel.AttachToWindow(CoreWindow.GetForCurrentThread());
             CoreWindow.GetForCurrentThread().Activated += (s, e) =>
             {
                 if (e.WindowActivationState == CoreWindowActivationState.CodeActivated ||
                     e.WindowActivationState == CoreWindowActivationState.PointerActivated)
                 {
+                    AppLogger.Info("InputPanel", "CoreWindow activated: " + e.WindowActivationState);
                     textEntryPanel.OnWindowActivated();
                 }
             };
@@ -642,8 +644,11 @@ namespace HololensHermes
         public void HandleWindowKey(Windows.System.VirtualKey key)
         {
 #if TDLIB
-            if (key == Windows.System.VirtualKey.Back)
-                textEntryPanel?.OnWindowBackspace();
+            // While the hidden TextBox has focus it owns all input: PreviewKeyDown
+            // relays Enter/Escape/F1-F7, TextChanged relays characters and the
+            // single Backspace edit. Dropping CoreWindow here avoids duplicates.
+            if (textEntryPanel != null && textEntryPanel.HasFocus)
+                return;
 #endif
             HandleConversationKey(key);
         }

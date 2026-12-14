@@ -71,14 +71,15 @@ Those pieces are not yet connected into a working Hermes agent interface:
   panel, media capture, speech, and selected-chat updates. These paths have
   not been verified against a real Telegram account or HoloLens hardware.
 - Text entry for settings (API ID/hash, password, chat selection, compose)
-  is relayed through `HoloTextEntryPanel` and a `CoreTextEditContext` attached
-  to the app's `CoreWindow`; this avoids creating XAML controls in the
-  Direct3D-only app. The HoloLens input panel (system on-screen keyboard) is
+  is relayed through `HoloTextEntryPanel`, which hosts a 1x1 invisible
+  `TextBox` in a `Popup` to create the XAML input scope the Direct3D-only app
+  otherwise lacks. The HoloLens input panel (system on-screen keyboard) is
   shown while the conversation state machine is in a text-entry mode and
-  dismissed otherwise. Typed characters and Enter/Escape are forwarded to
-  the existing `HandleConversationKey` / `HandleConversationCharacter`
-  pipeline. The diff logic lives in `TextEntryDelta` (UWP-free, covered by
-  `TextEntryDeltaTests`). On-device panel behavior is not yet verified on
+  dismissed otherwise. Typed characters and Enter/Escape/F1-F7 are forwarded
+  to the existing `HandleConversationKey` / `HandleConversationCharacter`
+  pipeline; Backspace is relayed as a single code-point deletion from
+  `TextChanged`. The diff logic lives in `TextEntryDelta` (UWP-free, covered
+  by `TextEntryDeltaTests`). On-device panel behavior is not yet verified on
   HoloLens hardware.
 - Incoming ZIP hologram documents are bounded and validated before rendering.
   The receiver imports only incoming documents whose sender is the bot user

@@ -92,22 +92,24 @@ namespace HololensHermes.Services
 
     internal sealed class TextEntryInputRouter
     {
-        private readonly Func<bool> coreTextFocused;
+        private readonly Func<bool> panelHasFocus;
         private readonly Action<uint> characterReceived;
 
-        public TextEntryInputRouter(Func<bool> coreTextFocused, Action<uint> characterReceived)
+        public TextEntryInputRouter(Func<bool> panelHasFocus, Action<uint> characterReceived)
         {
-            this.coreTextFocused = coreTextFocused ?? throw new ArgumentNullException(nameof(coreTextFocused));
+            this.panelHasFocus = panelHasFocus ?? throw new ArgumentNullException(nameof(panelHasFocus));
             this.characterReceived = characterReceived ?? throw new ArgumentNullException(nameof(characterReceived));
         }
 
         public void WindowCharacterReceived(uint codePoint)
         {
-            // A focused CoreText context receives the same physical keystrokes.
-            if (!coreTextFocused()) characterReceived(codePoint);
+            // A focused input panel (the hidden TextBox) receives the same
+            // physical keystrokes through its TextChanged/PreviewKeyDown;
+            // drop CoreWindow echoes so keystrokes are not delivered twice.
+            if (!panelHasFocus()) characterReceived(codePoint);
         }
 
-        public void CoreTextCharacterReceived(uint codePoint)
+        public void PanelCharacterReceived(uint codePoint)
         {
             characterReceived(codePoint);
         }
