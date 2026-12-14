@@ -5,6 +5,7 @@ using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Core;
 using Windows.UI.Text.Core;
+using Windows.UI.ViewManagement;
 
 namespace HololensHermes.Services
 {
@@ -18,6 +19,7 @@ namespace HololensHermes.Services
         private CoreWindow window;
         private CoreDispatcher dispatcher;
         private CoreTextEditContext editContext;
+        private InputPane inputPane;
         private string relayedText = string.Empty;
         private string pendingShowText = string.Empty;
         private CoreTextRange selection = CreateRange(0, 0);
@@ -84,12 +86,19 @@ namespace HololensHermes.Services
 
             EnsureAttached();
             SetRelayedText(currentText);
-            if (focusEntered) return;
+            if (!focusEntered)
+            {
+                AppLogger.Info("InputPanel", "Notifying CoreText focus enter");
+                editContext.NotifyFocusEnter();
+                focusEntered = true;
+                AppLogger.Info("InputPanel", "CoreText focus enter completed");
+            }
 
-            AppLogger.Info("InputPanel", "Notifying CoreText focus enter");
-            editContext.NotifyFocusEnter();
-            focusEntered = true;
-            AppLogger.Info("InputPanel", "CoreText focus enter completed");
+            bool accepted = inputPane.TryShow();
+            if (accepted)
+                AppLogger.Info("InputPanel", "System keyboard show request accepted");
+            else
+                AppLogger.Warning("InputPanel", "System keyboard show request rejected");
         }
 
         /// <summary>Dismisses the system input panel.</summary>
@@ -101,6 +110,8 @@ namespace HololensHermes.Services
                 if (!focusEntered) return;
 
                 focusEntered = false;
+                if (!inputPane.TryHide())
+                    AppLogger.Warning("InputPanel", "System keyboard hide request rejected");
                 editContext.NotifyFocusLeave();
             });
         }
@@ -125,14 +136,27 @@ namespace HololensHermes.Services
             AppLogger.Info("InputPanel", "Creating CoreText edit context");
             editContext = CoreTextServicesManager.GetForCurrentView().CreateEditContext();
             editContext.Name = "HololensHermes";
-            editContext.InputPaneDisplayPolicy = CoreTextInputPaneDisplayPolicy.Automatic;
+            editContext.InputPaneDisplayPolicy = CoreTextInputPaneDisplayPolicy.Manual;
             editContext.TextRequested += OnTextRequested;
             editContext.SelectionRequested += OnSelectionRequested;
             editContext.TextUpdating += OnTextUpdating;
             editContext.SelectionUpdating += OnSelectionUpdating;
             editContext.LayoutRequested += OnLayoutRequested;
             editContext.FocusRemoved += OnFocusRemoved;
+            inputPane = InputPane.GetForCurrentView();
+            inputPane.Showing += OnInputPaneShowing;
+            inputPane.Hiding += OnInputPaneHiding;
             AppLogger.Info("InputPanel", "CoreText edit context callbacks attached");
+        }
+
+        private void OnInputPaneShowing(InputPane sender, InputPaneVisibilityEventArgs args)
+        {
+            AppLogger.Info("InputPanel", "System keyboard showing");
+        }
+
+        private void OnInputPaneHiding(InputPane sender, InputPaneVisibilityEventArgs args)
+        {
+            AppLogger.Info("InputPanel", "System keyboard hiding");
         }
 
         private void SetRelayedText(string text)

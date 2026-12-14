@@ -187,8 +187,10 @@ use CoreWindow.
 screen-space `LayoutBounds` only. Also populating `LayoutBoundsVisualPixels`
 reproduced a native app termination on emulator OS 17763.134 immediately after
 the first keyboard layout request, without a managed exception. Removing those
-visual-pixel writes preserves automatic input-panel focus and allows startup to
-reach the phone-number prompt.
+visual-pixel writes preserves input-panel focus and allows startup to reach the
+phone-number prompt. The app explicitly requests the system input pane; Windows
+can accept that request without showing a soft keyboard when a hardware keyboard
+is available.
 
 Messages wrap to their measured height; only the newest rows that fit are
 drawn, and photo thumbnails preserve their aspect ratio inside a reserved image
