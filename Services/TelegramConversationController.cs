@@ -130,6 +130,11 @@ namespace HololensHermes.Services
             editingChanged?.Invoke(IsEditing(), input.ToString());
         }
 
+        public void RequestTextEntry()
+        {
+            if (!disposed && IsEditing()) NotifyEditingState();
+        }
+
         public void KeyDown(ConversationKey key)
         {
             if (disposed) return;

@@ -103,9 +103,8 @@ namespace HololensHermes.Services
 
         public void WindowCharacterReceived(uint codePoint)
         {
-            // A focused input panel (the hidden TextBox) receives the same
-            // physical keystrokes through its TextChanged/PreviewKeyDown;
-            // drop CoreWindow echoes so keystrokes are not delivered twice.
+            // CoreText receives the same physical character while focused.
+            // Drop the CoreWindow echo rather than duplicating phone digits.
             if (!panelHasFocus()) characterReceived(codePoint);
         }
 

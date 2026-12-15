@@ -172,11 +172,8 @@ namespace HololensHermes
             textEntryPanel.KeyPressed += HandleConversationKey;
             textEntryPanel.UiOperationFailed += ReportTextEntryPanelFailure;
             textEntryPanel.StatusChanged += OnInputPanelStatusChanged;
-            // The hidden TextBox input scope must not be created before the
-            // CoreWindow is activated (the controller constructor fires an
-            // editing-state notification synchronously). Attach the CoreWindow
-            // now and register for its Activated event; early Show() calls are
-            // queued and flushed by OnWindowActivated().
+            // Text services belong to this CoreWindow. Queue early show
+            // requests until activation, without creating any XAML objects.
             textEntryPanel.AttachToWindow(CoreWindow.GetForCurrentThread());
             CoreWindow.GetForCurrentThread().Activated += (s, e) =>
             {
@@ -363,6 +360,11 @@ namespace HololensHermes
                         var inputPose = pointerState == null ? headPose :
                             pointerState.TryGetPointerPose(stationaryReferenceFrame.CoordinateSystem);
                         var action = conversationPanelRenderer.HitTest(inputPose);
+#if TDLIB
+                        if (action == ConversationGestureAction.None && textEntryPanel.IsInputOpen)
+                            conversationController.RequestTextEntry();
+                        else
+#endif
                         if (action == ConversationGestureAction.None ||
                             (action == ConversationGestureAction.NextPage && conversationPanelRenderer.CanAdvancePage))
                             conversationPanelRenderer.NextPage();
@@ -647,11 +649,8 @@ namespace HololensHermes
         public void HandleWindowKey(Windows.System.VirtualKey key)
         {
 #if TDLIB
-            // While the hidden TextBox has focus it owns all input: PreviewKeyDown
-            // relays Enter/Escape/F1-F7, TextChanged relays characters and the
-            // single Backspace edit. Dropping CoreWindow here avoids duplicates.
-            if (textEntryPanel != null && textEntryPanel.HasFocus)
-                return;
+            if (key == Windows.System.VirtualKey.Back)
+                textEntryPanel?.OnWindowBackspace();
 #endif
             HandleConversationKey(key);
         }

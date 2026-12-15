@@ -4,85 +4,57 @@ using System.Threading;
 using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Core;
+using Windows.UI.Text.Core;
 using Windows.UI.ViewManagement;
-using Windows.UI.Xaml;
-using Windows.UI.Xaml.Controls;
-using Windows.UI.Xaml.Controls.Primitives;
-using Windows.UI.Xaml.Input;
 
 namespace HololensHermes.Services
 {
-    /// <summary>
-    /// Drives the HoloLens system input panel (the on-screen keyboard) from
-    /// this Direct3D-only UWP app, which has no XAML UI.
-    ///
-    /// HoloLens shows its input panel only while the app has an active input
-    /// scope, which requires a focused editable XAML control. This class hosts
-    /// a 1x1 invisible <see cref="TextBox"/> inside an opened
-    /// <see cref="Popup"/>. The Popup is composited to the app's 2D window,
-    /// which HoloLens never shows; the TextBox exists purely to own the input
-    /// scope, not to be seen. Show() opens the popup and focuses the box;
-    /// Hide() closes it and clears the input scope.
-    ///
-    /// Typed characters are relayed back through
-    /// <see cref="CharacterReceived"/>/<see cref="KeyPressed"/> onto the
-    /// existing conversation pipeline. Text edits are diffed in code points
-    /// with <see cref="TextEntryDelta"/>, so one Backspace removes one code
-    /// point (surrogate pairs included). The box's displayed text is kept in
-    /// sync with the controller's input buffer.
-    ///
-    /// UWP-only: excluded from the Linux test project (its diff logic is in
-    /// <see cref="TextEntryDelta"/> and is tested there).
-    /// </summary>
+    /// <summary>Connects the Direct3D CoreWindow to native text services without XAML.</summary>
     internal sealed class HoloTextEntryPanel
     {
+        private CoreWindow window;
         private CoreDispatcher dispatcher;
-        private Popup popup;
-        private TextBox input;
+        private CoreTextEditContext editContext;
         private InputPane inputPane;
-        private bool syncingText;
-        private bool windowReady;
-        private bool pendingShowRequested;
-        private string pendingShowText = string.Empty;
         private string relayedText = string.Empty;
-        private bool hasFocus;
+        private string pendingShowText = string.Empty;
+        private CoreTextRange selection = CreateRange(0, 0);
+        private bool pendingShowRequested;
+        private bool windowReady;
+        private bool focusEntered;
+        private bool inputOpen;
         private bool paneShowing;
-        private DispatcherTimer paneRetryTimer;
-        private int paneRetryAttempts;
+        private bool showAccepted;
+        private bool layoutTraceLogged;
 
-        public bool HasFocus { get { return hasFocus; } }
-
-        public bool IsInputOpen { get { return popup != null && popup.IsOpen; } }
+        public bool HasFocus { get { return focusEntered; } }
+        public bool IsInputOpen { get { return inputOpen; } }
 
         public string Status
         {
             get
             {
-                if (!IsInputOpen) return "hidden";
-                return "popup=on focus=" + (hasFocus ? "on" : "off") +
-                    " pane=" + (paneShowing ? "shown" : "waiting");
+                if (!inputOpen) return "hidden";
+                return "context=" + (editContext != null ? "on" : "off") +
+                    " focus=" + (focusEntered ? "on" : "off") +
+                    " pane=" + (paneShowing ? "shown" : showAccepted ? "requested" : "not shown");
             }
         }
 
-        /// <summary>A code point typed into the panel (or a physical keyboard while it has focus).</summary>
         public event Action<uint> CharacterReceived;
-
-        /// <summary>Enter, Escape, or F1-F7 pressed in the panel. Backspace arrives via TextChanged.</summary>
         public event Action<VirtualKey> KeyPressed;
-
-        /// <summary>Reports failures while dispatching or applying text input updates.</summary>
         public event Action<string, Exception> UiOperationFailed;
-
-        /// <summary>Raised when the panel/open/focus/pane state changes, for on-device diagnostics.</summary>
         public event Action StatusChanged;
 
         public void AttachToWindow(CoreWindow coreWindow)
         {
             if (coreWindow == null) throw new ArgumentNullException(nameof(coreWindow));
+            if (!coreWindow.Dispatcher.HasThreadAccess)
+                throw new InvalidOperationException("Attach text input on the CoreWindow thread.");
+            window = coreWindow;
             dispatcher = coreWindow.Dispatcher;
         }
 
-        /// <summary>Shows the system input panel with the current input buffer.</summary>
         public void Show(string currentText)
         {
             string text = currentText ?? string.Empty;
@@ -91,83 +63,46 @@ namespace HololensHermes.Services
 
         private void ShowOnUiThread(string currentText)
         {
+            inputOpen = true;
+            pendingShowText = currentText;
             if (!windowReady)
             {
-                pendingShowText = currentText;
                 pendingShowRequested = true;
                 AppLogger.Info("InputPanel", "Show queued until CoreWindow activation");
                 return;
             }
 
             EnsureAttached();
-
-            if (input.Text != currentText)
+            SetRelayedText(currentText);
+            if (!focusEntered)
             {
-                syncingText = true;
-                input.Text = currentText;
-                relayedText = currentText;
-                syncingText = false;
+                editContext.NotifyFocusEnter();
+                focusEntered = true;
+                AppLogger.Info("InputPanel", "CoreText focus entered");
             }
+            showAccepted = inputPane.TryShow();
+            if (showAccepted)
+                AppLogger.Info("InputPanel", "System keyboard show request accepted (visibility not confirmed)");
             else
-            {
-                relayedText = currentText;
-            }
-
-            if (!popup.IsOpen)
-            {
-                popup.IsOpen = true;
-                AppLogger.Info("InputPanel", "Input popup opened");
-            }
-
-            bool focused = input.Focus(FocusState.Programmatic);
-            hasFocus = focused;
-
-            // The focused TextBox is the input scope; this is a best-effort
-            // explicit request for systems that do not auto-show on programmatic
-            // focus. It should succeed now, unlike with the CoreText-only approach.
-            bool paneShown = true;
-            if (inputPane != null)
-            {
-                try
-                {
-                    paneShown = inputPane.TryShow();
-                }
-                catch (Exception ex)
-                {
-                    paneShown = false;
-                    AppLogger.Warning("InputPanel", "InputPane.TryShow failed: " + ex.Message);
-                }
-            }
-            AppLogger.Info("InputPanel",
-                "Input panel shown; text length=" + currentText.Length +
-                ", popup=" + popup.IsOpen + ", focused=" + focused +
-                ", inputPane=" + (paneShown ? "shown" : "rejected"));
-            SchedulePaneRetry();
-            NotifyStatusChanged();
+                AppLogger.Warning("InputPanel", "System keyboard show request rejected");
+            StatusChanged?.Invoke();
         }
 
-        /// <summary>Dismisses the system input panel by clearing the input scope.</summary>
         public void Hide()
         {
             RunOnUiThread("Hide input panel", () =>
             {
                 pendingShowRequested = false;
-                if (popup == null)
+                inputOpen = false;
+                showAccepted = false;
+                if (focusEntered)
                 {
-                    hasFocus = false;
-                    return;
+                    focusEntered = false;
+                    editContext.NotifyFocusLeave();
                 }
-
-                if (popup.IsOpen)
-                {
-                    popup.IsOpen = false;
-                    AppLogger.Info("InputPanel", "Input popup closed");
-                }
-
-                hasFocus = false;
-                if (paneRetryTimer != null) paneRetryTimer.Stop();
-                paneShowing = false;
-                NotifyStatusChanged();
+                if (inputPane != null && !inputPane.TryHide())
+                    AppLogger.Warning("InputPanel", "System keyboard hide request rejected");
+                StatusChanged?.Invoke();
             });
         }
 
@@ -177,181 +112,159 @@ namespace HololensHermes.Services
             {
                 windowReady = true;
                 AppLogger.Info("InputPanel", "CoreWindow activated; pending show=" + pendingShowRequested);
-                if (pendingShowRequested)
-                {
-                    pendingShowRequested = false;
-                    ShowOnUiThread(pendingShowText);
-                }
+                if (!pendingShowRequested) return;
+                pendingShowRequested = false;
+                ShowOnUiThread(pendingShowText);
+            });
+        }
+
+        public void OnWindowBackspace()
+        {
+            RunOnUiThread("Synchronize physical backspace", () =>
+            {
+                if (focusEntered)
+                    SetRelayedText(TextEntryDelta.RemoveLastCodePoint(relayedText));
             });
         }
 
         private void EnsureAttached()
         {
-            if (input != null) return;
+            if (editContext != null) return;
+            AppLogger.Info("InputPanel", "Creating CoreText input context on CoreWindow thread");
 
-            AppLogger.Info("InputPanel", "Creating hidden TextBox input scope");
-
-            // The host exists only to own the input scope. HoloLens never
-            // composites the popup's 2D content; keep it 1x1 and invisible.
-            var host = new Grid
-            {
-                Width = 1,
-                Height = 1,
-                Opacity = 0,
-            };
-
-            input = new TextBox
-            {
-                Width = 1,
-                Height = 1,
-                Opacity = 0,
-            };
-            host.Children.Add(input);
-
-            popup = new Popup
-            {
-                Child = host,
-                IsOpen = false,
-            };
-
-            input.TextChanged += (s, e) => OnTextChanged();
-            input.PreviewKeyDown += (s, e) => OnPreviewKeyDown(e);
-            input.GotFocus += (s, e) =>
-            {
-                hasFocus = true;
-                AppLogger.Info("InputPanel", "TextBox got focus");
-                NotifyStatusChanged();
-            };
-            input.LostFocus += (s, e) =>
-            {
-                hasFocus = false;
-                AppLogger.Info("InputPanel", "TextBox lost focus");
-                NotifyStatusChanged();
-            };
-
-            // Diagnostics only: the focused TextBox should drive the pane
-            // automatically. These events tell us whether it actually did.
-            inputPane = InputPane.GetForCurrentView();
-            if (inputPane != null)
-            {
-                inputPane.Showing += OnInputPaneShowing;
-                inputPane.Hiding += OnInputPaneHiding;
-            }
-            else
-            {
-                AppLogger.Warning("InputPanel", "InputPane unavailable");
-            }
-
-            AppLogger.Info("InputPanel", "Hidden TextBox input scope attached");
+            // Publish the fields only after initialization succeeds, so a failed
+            // attachment cannot leave a half-initialized context for the next show.
+            var context = CoreTextServicesManager.GetForCurrentView().CreateEditContext();
+            context.Name = "HololensHermes";
+            context.InputPaneDisplayPolicy = CoreTextInputPaneDisplayPolicy.Manual;
+            context.InputScope = CoreTextInputScope.Text;
+            context.TextRequested += OnTextRequested;
+            context.SelectionRequested += OnSelectionRequested;
+            context.TextUpdating += OnTextUpdating;
+            context.SelectionUpdating += OnSelectionUpdating;
+            context.LayoutRequested += OnLayoutRequested;
+            context.FocusRemoved += OnFocusRemoved;
+            var pane = InputPane.GetForCurrentView();
+            pane.Showing += OnInputPaneShowing;
+            pane.Hiding += OnInputPaneHiding;
+            inputPane = pane;
+            editContext = context;
+            AppLogger.Info("InputPanel", "CoreText input context attached");
         }
 
-        private void OnTextChanged()
+        private void SetRelayedText(string text)
         {
-            if (syncingText) return;
-
-            string text = input.Text ?? string.Empty;
             if (text == relayedText) return;
+            int oldLength = relayedText.Length;
+            relayedText = text;
+            selection = CreateRange(text.Length, text.Length);
+            editContext.NotifyTextChanged(CreateRange(0, oldLength), text.Length, selection);
+        }
 
+        private void OnTextRequested(CoreTextEditContext sender, CoreTextTextRequestedEventArgs args)
+        {
+            var range = ClampRange(args.Request.Range, relayedText.Length);
+            args.Request.Text = relayedText.Substring(range.StartCaretPosition,
+                range.EndCaretPosition - range.StartCaretPosition);
+        }
+
+        private void OnSelectionRequested(CoreTextEditContext sender, CoreTextSelectionRequestedEventArgs args)
+        {
+            args.Request.Selection = selection;
+        }
+
+        private void OnTextUpdating(CoreTextEditContext sender, CoreTextTextUpdatingEventArgs args)
+        {
             try
             {
-                foreach (var op in TextEntryDelta.Compute(relayedText, text))
+                int start = args.Range.StartCaretPosition;
+                int end = args.Range.EndCaretPosition;
+                if (start < 0 || end < start || end > relayedText.Length)
+                {
+                    AppLogger.Warning("InputPanel", "Rejected text update with invalid range");
+                    args.Result = CoreTextTextUpdatingResult.Failed;
+                    return;
+                }
+
+                string text = relayedText.Substring(0, start) +
+                    (args.Text ?? string.Empty) + relayedText.Substring(end);
+                var operations = TextEntryDelta.Compute(relayedText, text);
+                relayedText = text;
+                selection = ClampRange(args.NewSelection, text.Length);
+                foreach (var op in operations)
                 {
                     if (op.Kind == TextEntryDelta.OpKind.Backspace)
                         KeyPressed?.Invoke(VirtualKey.Back);
                     else
                         CharacterReceived?.Invoke(op.CodePoint);
                 }
-
-                relayedText = text;
-                AppLogger.Info("InputPanel", "Relayed text edit, length=" + text.Length);
+                args.Result = CoreTextTextUpdatingResult.Succeeded;
+                AppLogger.Info("InputPanel", "Relayed CoreText edit; text length=" + text.Length);
             }
             catch (Exception ex)
             {
+                args.Result = CoreTextTextUpdatingResult.Failed;
                 ReportUiOperationFailure("Apply text update", ex);
             }
         }
 
-        private void OnPreviewKeyDown(KeyRoutedEventArgs e)
+        private void OnSelectionUpdating(CoreTextEditContext sender, CoreTextSelectionUpdatingEventArgs args)
         {
-            switch (e.Key)
+            selection = ClampRange(args.Selection, relayedText.Length);
+            args.Result = CoreTextSelectionUpdatingResult.Succeeded;
+        }
+
+        private void OnLayoutRequested(CoreTextEditContext sender, CoreTextLayoutRequestedEventArgs args)
+        {
+            var bounds = window.Bounds;
+            var caret = new Rect(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2, 1, 1);
+            // LayoutBoundsVisualPixels also being set crashes HoloLens 1 OS 17763.
+            args.Request.LayoutBounds.ControlBounds = caret;
+            args.Request.LayoutBounds.TextBounds = caret;
+            if (!layoutTraceLogged)
             {
-                // Structural shortcuts. Backspace is deliberately omitted:
-                // the TextBox handles it and TextChanged emits a single Backspace.
-                case VirtualKey.Enter:
-                case VirtualKey.Escape:
-                case VirtualKey.F1:
-                case VirtualKey.F2:
-                case VirtualKey.F3:
-                case VirtualKey.F4:
-                case VirtualKey.F5:
-                case VirtualKey.F6:
-                case VirtualKey.F7:
-                    e.Handled = true;
-                    KeyPressed?.Invoke(e.Key);
-                    break;
-                default:
-                    // Text keys and Backspace flow through TextChanged.
-                    break;
+                layoutTraceLogged = true;
+                AppLogger.Info("InputPanel", "CoreText screen-space layout supplied");
             }
         }
 
-        private void OnPaneRetryTick()
+        private void OnFocusRemoved(CoreTextEditContext sender, object args)
         {
-            if (paneRetryTimer != null) paneRetryTimer.Stop();
-            if (!IsInputOpen || !hasFocus) return;
-            if (paneShowing)
-            {
-                AppLogger.Info("InputPanel", "Input pane appeared");
-                return;
-            }
-            if (paneRetryAttempts >= 2)
-            {
-                AppLogger.Warning("InputPanel", "Input pane still not showing after retries");
-                return;
-            }
-
-            paneRetryAttempts++;
-            AppLogger.Warning("InputPanel",
-                "Input pane not visible; retrying TryShow/focus (attempt " + paneRetryAttempts + ")");
-            bool accepted = inputPane == null || inputPane.TryShow();
-            bool focused = input.Focus(FocusState.Programmatic);
-            hasFocus = focused;
-            AppLogger.Info("InputPanel",
-                "Retry TryShow/focus accepted=" + accepted + " focused=" + focused);
-            if (paneRetryTimer != null) paneRetryTimer.Start();
-        }
-
-        private void SchedulePaneRetry()
-        {
-            if (paneRetryTimer == null)
-            {
-                paneRetryTimer = new DispatcherTimer();
-                paneRetryTimer.Interval = TimeSpan.FromMilliseconds(1500);
-                paneRetryTimer.Tick += (s, e) => OnPaneRetryTick();
-            }
-            paneRetryAttempts = 0;
-            paneRetryTimer.Start();
-            AppLogger.Info("InputPanel", "Input pane show watchdog started");
+            focusEntered = false;
+            AppLogger.Info("InputPanel", "CoreText focus removed");
+            StatusChanged?.Invoke();
         }
 
         private void OnInputPaneShowing(InputPane sender, InputPaneVisibilityEventArgs args)
         {
             paneShowing = true;
-            if (paneRetryTimer != null) paneRetryTimer.Stop();
             AppLogger.Info("InputPanel", "System keyboard showing");
-            NotifyStatusChanged();
+            StatusChanged?.Invoke();
         }
 
         private void OnInputPaneHiding(InputPane sender, InputPaneVisibilityEventArgs args)
         {
             paneShowing = false;
+            showAccepted = false;
+            if (focusEntered)
+            {
+                focusEntered = false;
+                editContext.NotifyFocusLeave();
+            }
             AppLogger.Info("InputPanel", "System keyboard hiding");
-            NotifyStatusChanged();
+            StatusChanged?.Invoke();
         }
 
-        private void NotifyStatusChanged()
+        private static CoreTextRange ClampRange(CoreTextRange range, int length)
         {
-            StatusChanged?.Invoke();
+            int start = Math.Max(0, Math.Min(range.StartCaretPosition, length));
+            int end = Math.Max(start, Math.Min(range.EndCaretPosition, length));
+            return CreateRange(start, end);
+        }
+
+        private static CoreTextRange CreateRange(int start, int end)
+        {
+            return new CoreTextRange { StartCaretPosition = start, EndCaretPosition = end };
         }
 
         private void RunOnUiThread(string operation, Action action)
@@ -359,12 +272,16 @@ namespace HololensHermes.Services
             if (dispatcher == null)
             {
                 ReportUiOperationFailure(operation,
-                    new InvalidOperationException("The HoloLens input panel is not attached to a CoreWindow."));
+                    new InvalidOperationException("The input panel is not attached to a CoreWindow."));
                 return;
             }
-
             try
             {
+                if (dispatcher.HasThreadAccess)
+                {
+                    ApplyUiAction(operation, action);
+                    return;
+                }
                 IAsyncAction dispatchOperation = dispatcher.RunAsync(
                     CoreDispatcherPriority.Normal, () => ApplyUiAction(operation, action));
                 dispatchOperation.Completed = (asyncInfo, status) =>
@@ -373,7 +290,7 @@ namespace HololensHermes.Services
                         ReportUiOperationFailure(operation, asyncInfo.ErrorCode);
                     else if (status == AsyncStatus.Canceled)
                         ReportUiOperationFailure(operation, new OperationCanceledException(
-                            "The HoloLens input panel dispatcher operation was canceled."));
+                            "The input panel dispatcher operation was canceled."));
                 };
             }
             catch (Exception ex)
@@ -384,14 +301,8 @@ namespace HololensHermes.Services
 
         private void ApplyUiAction(string operation, Action action)
         {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                ReportUiOperationFailure(operation, ex);
-            }
+            try { action(); }
+            catch (Exception ex) { ReportUiOperationFailure(operation, ex); }
         }
 
         private void ReportUiOperationFailure(string operation, Exception exception)

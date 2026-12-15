@@ -71,18 +71,14 @@ Those pieces are not yet connected into a working Hermes agent interface:
   panel, media capture, speech, and selected-chat updates. These paths have
   not been verified against a real Telegram account or HoloLens hardware.
 - Text entry for settings (API ID/hash, password, chat selection, compose)
-  is relayed through `HoloTextEntryPanel`, which hosts a 1x1 invisible
-  `TextBox` in a `Popup` to create the XAML input scope the Direct3D-only app
-  otherwise lacks. The HoloLens input panel (system on-screen keyboard) is
-  shown while the conversation state machine is in a text-entry mode and
-  dismissed otherwise. Typed characters and Enter/Escape/F1-F7 are forwarded
-  to the existing `HandleConversationKey` / `HandleConversationCharacter`
-  pipeline; Backspace is relayed as a single code-point deletion from
-  `TextChanged`. The diff logic lives in `TextEntryDelta` (UWP-free, covered
-  by `TextEntryDeltaTests`). The prompt appends the panel state while the
-  panel is open, and a watchdog retries `TryShow`/focus if the system pane
-  does not report showing. On-device panel behavior is not yet verified on
-  HoloLens hardware.
+  is relayed through `HoloTextEntryPanel`, using a CoreText edit context and
+  manual InputPane requests on the CoreWindow thread, without XAML controls.
+  The hidden TextBox/Popup approach in v1.0.36.0 failed on hardware with
+  `0x8001010E`. Text edits use `TextEntryDelta`; CoreWindow supplies shortcuts
+  and physical Backspace. Body air-taps in text-entry modes request the pane
+  again. The prompt reports focus and pane events without treating an accepted
+  show request as confirmed visibility. On-device keyboard behavior still
+  requires verification.
 - Incoming ZIP hologram documents are bounded and validated before rendering.
   The receiver imports only incoming documents whose sender is the bot user
   for the selected private chat; the SHA-256 checksum is an integrity check,

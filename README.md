@@ -178,42 +178,39 @@ cannot be reliably cancelled). Left/right arrows page the panel. Photo, Voice,
 Chats, Image/Text, Next, and Settings are also reachable by gaze and air tap.
 Incoming text is spoken automatically.
 
-While the hidden TextBox has focus, text is handled through the TextBox's
-TextChanged/PreviewKeyDown events; CoreWindow character/key events are ignored
-to avoid duplicates. Backspace arrives as one code-point deletion from
-TextChanged; Enter/Escape/F1-F7 are relayed from PreviewKeyDown. When the panel
-does not have focus, CoreWindow events remain the fallback and keyboard
-shortcuts work normally.
+**Native input (SharpDX / CoreWindow).** `HoloTextEntryPanel` uses
+`CoreTextEditContext` with a text input scope and manual `InputPane` requests.
+It creates and accesses these objects on the owning CoreWindow dispatcher,
+after activation. No XAML `TextBox`, `Popup`, or `DispatcherTimer` is created.
+The hidden-XAML approach shipped in v1.0.36.0 failed on a real HoloLens with
+`0x8001010E` during activation; a CoreWindow dispatcher alone does not provide
+a XAML application.
 
-**Input scope.** The app is Direct3D-only with no XAML tree, so the system
-keyboard only appears once a focused editable XAML control exists.
-`HoloTextEntryPanel` hosts a 1x1 invisible TextBox in a Popup; the popup is
-composited to the app's 2D window (which HoloLens never shows) and exists only
-to own the input scope. The popup is created and focused after CoreWindow
-activation; show requests before activation are queued. The TextBox text is
-kept in sync with the controller's input buffer via `TextEntryDelta`.
+CoreText range updates (including dictation, replacement, and deletion) are
+relayed through `TextEntryDelta`. While CoreText has focus, duplicate
+CoreWindow character events are ignored. CoreWindow still handles
+Enter/Escape/F1-F7 and physical Backspace; the latter also updates the
+CoreText buffer so a subsequent deletion is not applied twice. CoreWindow
+characters remain the fallback when CoreText is not focused.
 
-**Why a TextBox.** An earlier CoreText edit-context approach could not create
-an input scope in a zero-XAML app, so the system keyboard never appeared even
-though `InputPane.TryShow()` reported success. The hidden focused TextBox is
-the supported input scope.
+Air-tap the conversation body (away from the action buttons) in a text-entry
+mode to request the keyboard again with the current input. Closing the
+keyboard releases CoreText focus; it does not submit a Telegram message.
 
-For device diagnosis, the prompt appends `[input panel: popup=on focus=on
-pane=shown]` while the panel is open, and a watchdog retries `TryShow`/focus
-if the system pane does not report showing within 1.5 s.
+**HoloLens 1 compatibility.** The CoreText layout callback supplies only
+screen-space `LayoutBounds`. Also setting `LayoutBoundsVisualPixels`
+reproduced a native startup crash on emulator OS 17763.134; do not restore
+those writes.
 
-**Device test (v1.0.36.0).** Sideload
-[HololensHermes_1.0.36.0_x86.msix](https://github.com/turbolego/HololensHermes/releases/download/v1.0.36.0/HololensHermes_1.0.36.0_x86.msix),
-open the app, reach the API ID prompt, and tap the field. The prompt appends
-the panel state; the system keyboard should appear. If it does not:
-
-- `pane=shown` + no keyboard → the input scope works; the issue is system or
-  foreground behavior (test with the app in the foreground and fullscreen).
-- `waiting` or `focus=off` → the panel is not engaging; the `InputPanel` log
-  lines (`Input panel shown`, `Retry TryShow/focus`, `System keyboard
-  showing/hiding`) show why.
-
-Retrieve the log via Device Portal → LocalCache → Logs.
+For diagnosis, the prompt reports `context`, `focus`, and `pane`.
+`pane=requested` means only that Windows accepted `TryShow`, not that the
+keyboard appeared. `pane=shown` means a system `Showing` event was received,
+not independent visual confirmation. Hardware-keyboard presence can suppress
+the soft keyboard. Test actual keyboard visibility, single digits, Backspace,
+and Enter on HoloLens 1 without a connected Bluetooth keyboard, then test
+closing/reopening and settings input. Real-device verification is still
+required; build/unit-test success does not establish keyboard visibility.
+Retrieve the `InputPanel` logs via Device Portal → LocalCache → Logs.
 
 Messages wrap to their measured height; only the newest rows that fit are
 drawn, and photo thumbnails preserve their aspect ratio inside a reserved image
