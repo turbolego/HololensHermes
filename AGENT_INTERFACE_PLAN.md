@@ -71,14 +71,14 @@ Those pieces are not yet connected into a working Hermes agent interface:
   panel, media capture, speech, and selected-chat updates. These paths have
   not been verified against a real Telegram account or HoloLens hardware.
 - Text entry for settings (API ID/hash, password, chat selection, compose)
-  is relayed through `HoloTextEntryPanel`, using a CoreText edit context and
-  manual InputPane requests on the CoreWindow thread, without XAML controls.
-  The hidden TextBox/Popup approach in v1.0.36.0 failed on hardware with
-  `0x8001010E`. Text edits use `TextEntryDelta`; CoreWindow supplies shortcuts
-  and physical Backspace. Body air-taps in text-entry modes request the pane
-  again. The prompt reports focus and pane events without treating an accepted
-  show request as confirmed visibility. On-device keyboard behavior still
-  requires verification.
+  uses a real XAML application view initialized before the SharpDX view.
+  Visible TextBox/PasswordBox fields own native keyboard focus, and settings
+  uses buttons instead of typed menu numbers. HoloTextEntryPanel marshals
+  immutable form requests and completions between the two UI dispatchers;
+  stale/double submissions are rejected. Telegram updates run while the
+  holographic view is hidden. CoreText-only and hidden-popup bridges are
+  removed. The user confirmed the v1.0.45.0 native-input flow works on
+  their HoloLens on 2026-12-16; this was not independently observed.
 - Incoming ZIP hologram documents are bounded and validated before rendering.
   The receiver imports only incoming documents whose sender is the bot user
   for the selected private chat; the SHA-256 checksum is an integrity check,

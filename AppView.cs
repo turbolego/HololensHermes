@@ -137,10 +137,11 @@ namespace HololensHermes
             {
                 while (!windowClosed)
                 {
+                    CoreWindow.GetForCurrentThread().Dispatcher.ProcessEvents(CoreProcessEventsOption.ProcessAllIfPresent);
+                    if (windowClosed) break;
+                    main.UpdateConversation();
                     if (windowVisible && (null != holographicSpace))
                     {
-                        CoreWindow.GetForCurrentThread().Dispatcher.ProcessEvents(CoreProcessEventsOption.ProcessAllIfPresent);
-
                         HolographicFrame frame = main.Update();
 
                         if (main.Render(frame))
@@ -150,7 +151,9 @@ namespace HololensHermes
                     }
                     else
                     {
-                        CoreWindow.GetForCurrentThread().Dispatcher.ProcessEvents(CoreProcessEventsOption.ProcessOneAndAllPending);
+                        // The native input view can be visible while Telegram
+                        // is authorizing. Pump its controller without GPU frames.
+                        Thread.Sleep(16);
                     }
                 }
             }

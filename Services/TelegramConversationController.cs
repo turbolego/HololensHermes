@@ -79,14 +79,15 @@ namespace HololensHermes.Services
         private Mode settingsOriginMode;
         private string settingsOriginInput;
         private Mode confirmationReturnMode;
-        private readonly Action<bool, string> editingChanged;
+        private readonly Action<TextEntryRequest> editingChanged;
+        private readonly TextEntrySession textEntrySession = new TextEntrySession();
 
         public TelegramConversationController(Action<string> show,
             Action<string, string, IList<TelegramMessagePreview>> showConversation,
             Func<byte[], string, CancellationToken, Task> showImage, Action<HologramPackage> showHologram,
             Action removeLatestHologram, Func<string, Task> speak, Action stopSpeech,
             MediaCaptureService capture,
-            Action<bool, string> editingChanged = null)
+            Action<TextEntryRequest> editingChanged = null)
         {
             this.show = show ?? throw new ArgumentNullException("show");
             this.showConversation = showConversation ?? throw new ArgumentNullException("showConversation");
@@ -125,14 +126,42 @@ namespace HololensHermes.Services
             NotifyEditingState();
         }
 
-        private void NotifyEditingState()
+        private void NotifyEditingState(bool force = false)
         {
-            editingChanged?.Invoke(IsEditing(), input.ToString());
+            editingChanged?.Invoke(textEntrySession.Open(mode.ToString(), input.ToString(), force));
         }
 
         public void RequestTextEntry()
         {
-            if (!disposed && IsEditing()) NotifyEditingState();
+            if (!disposed) NotifyEditingState(force: true);
+        }
+
+        public void CompleteTextEntry(TextEntryRequest request, string text, bool cancelled)
+        {
+            if (disposed || !textEntrySession.TryComplete(request))
+            {
+                AppLogger.Warning("InputPanel", "Ignored stale or duplicate native form completion");
+                return;
+            }
+            if (text == null || text.Length > TelegramService.MaxTextCharacters)
+            {
+                AppLogger.Warning("InputPanel", "Rejected native form text length");
+                NotifyEditingState();
+                return;
+            }
+
+            input.Clear();
+            input.Append(text);
+            if (cancelled)
+            {
+                KeyDown(ConversationKey.Escape);
+                // Authentication fields have no Escape transition. Keep the
+                // draft but return to the hologram until the next body air-tap.
+                editingChanged?.Invoke(null);
+                return;
+            }
+            KeyDown(ConversationKey.Enter);
+            NotifyEditingState();
         }
 
         public void KeyDown(ConversationKey key)
@@ -156,7 +185,7 @@ namespace HololensHermes.Services
                 }
                 else if (mode == Mode.LogoutConfirm)
                 {
-                    mode = confirmationReturnMode;
+                    SetMode(confirmationReturnMode);
                     ShowCurrentMode();
                 }
                 else if (mode == Mode.Compose)
@@ -373,6 +402,7 @@ namespace HololensHermes.Services
             input.Clear();
             if (!string.IsNullOrEmpty(settingsOriginInput)) input.Append(settingsOriginInput);
             settingsOriginInput = null;
+            NotifyEditingState();
             ShowCurrentMode();
         }
 
@@ -383,7 +413,7 @@ namespace HololensHermes.Services
                 case Mode.Viewing: ShowConversation(); break;
                 case Mode.Settings: ShowSettings(); break;
                 case Mode.SettingsChangeConfirm:
-                    show("Changing the API ID/hash closes the current Telegram client. Your local session data is kept.\nPress Enter to continue or Escape to cancel.");
+                    show("Changing the API ID/hash closes the current Telegram client. Your local session data is kept.\nSelect Confirm to continue or Back to hologram to cancel (Enter/Escape on a physical keyboard).");
                     break;
                 case Mode.LogoutConfirm: ShowLogoutConfirmation(); break;
                 case Mode.Authorizing: show("Connecting to Telegram..."); break;
@@ -395,12 +425,12 @@ namespace HololensHermes.Services
 
         private void ShowSettings()
         {
-            show("Telegram settings\n1. Change Telegram app ID and hash\n2. Log out from Telegram\nType 1 or 2 and press Enter. Escape cancels.");
+            show("Telegram settings\nChoose Change Telegram API ID and hash or Log out in the settings window.\nBack to hologram cancels. Physical keyboard: 1 or 2, then Enter; Escape cancels.");
         }
 
         private void ShowLogoutConfirmation()
         {
-            show("Log out of Telegram and remove the saved API ID/hash and local TDLib session?\nPress Enter or F1 to confirm, or Escape to cancel.");
+            show("Log out of Telegram and remove the saved API ID/hash and local TDLib session?\nSelect Confirm to log out or Back to hologram to cancel (Enter/Escape on a physical keyboard).");
         }
 
         private void ConfirmLogout()
@@ -654,7 +684,7 @@ namespace HololensHermes.Services
                 if (selection == "1")
                 {
                     SetMode(Mode.SettingsChangeConfirm);
-                    show("Changing the API ID/hash closes the current Telegram client. Your local session data is kept.\nPress Enter to continue or Escape to cancel.");
+                    show("Changing the API ID/hash closes the current Telegram client. Your local session data is kept.\nSelect Confirm to continue or Back to hologram to cancel (Enter/Escape on a physical keyboard).");
                 }
                 else if (selection == "2")
                 {

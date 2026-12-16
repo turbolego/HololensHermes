@@ -1,5 +1,5 @@
 using System;
-using Windows.ApplicationModel.Core;
+using HololensHermes.Services;
 
 namespace HololensHermes
 {
@@ -14,8 +14,29 @@ namespace HololensHermes
         [MTAThread]
         private static void Main()
         {
-            var exclusiveViewApplicationSource = new AppViewSource();
-            CoreApplication.Run(exclusiveViewApplicationSource);
+            AppLogger.Initialize();
+            AppLogger.Info("Lifecycle", "Starting XAML application");
+            try
+            {
+                Windows.UI.Xaml.Application.Start(_ =>
+                {
+                    AppLogger.Info("Lifecycle", "XAML initialization callback entered");
+                    try
+                    {
+                        new NativeInputApplication();
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Critical("NativeInput", "XAML initialization callback failed", ex);
+                        throw;
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Critical("NativeInput", "XAML application startup failed", ex);
+                throw;
+            }
         }
     }
 }

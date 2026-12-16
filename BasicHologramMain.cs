@@ -54,12 +54,9 @@ namespace HololensHermes
         private readonly ConcurrentQueue<bool> pendingHologramRemovals = new ConcurrentQueue<bool>();
         private readonly ConcurrentQueue<Action> pendingConversationUiActions = new ConcurrentQueue<Action>();
         private readonly ConcurrentQueue<Action> pendingTextEntryPanelUpdates = new ConcurrentQueue<Action>();
-        private string _lastPromptText = string.Empty;
-        private bool _lastRenderWasPrompt;
 #if TDLIB
         private TelegramConversationController conversationController;
         private HoloTextEntryPanel textEntryPanel;
-        private TextEntryInputRouter textEntryInputRouter;
 #else
         private ConversationController conversationController;
 #endif
@@ -165,39 +162,19 @@ namespace HololensHermes
             conversationSpeechService = new GuidanceFeedbackService();
 #if TDLIB
             textEntryPanel = new HoloTextEntryPanel();
-            textEntryInputRouter = new TextEntryInputRouter(
-                () => textEntryPanel.HasFocus,
-                HandleConversationCharacter);
-            textEntryPanel.CharacterReceived += textEntryInputRouter.PanelCharacterReceived;
-            textEntryPanel.KeyPressed += HandleConversationKey;
+            textEntryPanel.Completed += (request, text, cancelled) =>
+                conversationController.CompleteTextEntry(request, text, cancelled);
             textEntryPanel.UiOperationFailed += ReportTextEntryPanelFailure;
-            textEntryPanel.StatusChanged += OnInputPanelStatusChanged;
-            // Text services belong to this CoreWindow. Queue early show
-            // requests until activation, without creating any XAML objects.
             textEntryPanel.AttachToWindow(CoreWindow.GetForCurrentThread());
-            CoreWindow.GetForCurrentThread().Activated += (s, e) =>
-            {
-                if (e.WindowActivationState == CoreWindowActivationState.CodeActivated ||
-                    e.WindowActivationState == CoreWindowActivationState.PointerActivated)
-                {
-                    AppLogger.Info("InputPanel", "CoreWindow activated: " + e.WindowActivationState);
-                    textEntryPanel.OnWindowActivated();
-                }
-            };
             conversationController = new TelegramConversationController(ShowConversationText, ShowTelegramConversation,
                 (bytes, caption, cancellationToken) => conversationPanelRenderer.SetImageAsync(bytes, cancellationToken, caption),
                 package => pendingHologramPackages.Enqueue(package),
                 () => pendingHologramRemovals.Enqueue(true),
                 conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService(),
-                (editing, text) =>
+                request =>
                 {
-                    AppLogger.Info("InputPanel", "Editing state changed; editing=" + editing +
-                        "; text length=" + (text == null ? 0 : text.Length));
-                    pendingTextEntryPanelUpdates.Enqueue(() =>
-                    {
-                        if (editing) textEntryPanel.Show(text);
-                        else textEntryPanel.Hide();
-                    });
+                    AppLogger.Info("InputPanel", "Native form mode=" + (request == null ? "none" : request.Mode));
+                    pendingTextEntryPanelUpdates.Enqueue(() => textEntryPanel.Show(request));
                 });
 #else
             conversationController = new ConversationController(ShowConversationText, new MediaCaptureService(),
@@ -330,9 +307,6 @@ namespace HololensHermes
             deviceResources.EnsureCameraResources(holographicFrame, prediction);
 
 #if DRAW_SAMPLE_CONTENT
-                conversationController.Update();
-                ApplyPendingTextEntryPanelUpdates();
-                ApplyPendingConversationUiActions();
                 if (stationaryReferenceFrame != null)
                 {
                     // Check for new input state since the last frame.
@@ -361,7 +335,7 @@ namespace HololensHermes
                             pointerState.TryGetPointerPose(stationaryReferenceFrame.CoordinateSystem);
                         var action = conversationPanelRenderer.HitTest(inputPose);
 #if TDLIB
-                        if (action == ConversationGestureAction.None && textEntryPanel.IsInputOpen)
+                        if (action == ConversationGestureAction.None)
                             conversationController.RequestTextEntry();
                         else
 #endif
@@ -636,22 +610,11 @@ namespace HololensHermes
 
         public void HandleWindowCharacter(uint character)
         {
-#if TDLIB
-            if (textEntryInputRouter != null)
-            {
-                textEntryInputRouter.WindowCharacterReceived(character);
-                return;
-            }
-#endif
             HandleConversationCharacter(character);
         }
 
         public void HandleWindowKey(Windows.System.VirtualKey key)
         {
-#if TDLIB
-            if (key == Windows.System.VirtualKey.Back)
-                textEntryPanel?.OnWindowBackspace();
-#endif
             HandleConversationKey(key);
         }
 
@@ -662,38 +625,28 @@ namespace HololensHermes
 
         public void ShowConversationText(string text)
         {
-            _lastPromptText = text;
-            _lastRenderWasPrompt = true;
             pendingConversationUiActions.Enqueue(() =>
             {
-                // While the input panel is open, show its state on the hologram
-                // so a device test can distinguish "panel not engaging" from
-                // "panel engaged but the system keyboard did not appear".
-                string display = text;
-                if (textEntryPanel != null && textEntryPanel.IsInputOpen)
-                    display = text + "\n[input panel: " + textEntryPanel.Status + "]";
-                conversationPanelRenderer?.SetText(display);
+                conversationPanelRenderer?.SetText(text);
+#if TDLIB
+                textEntryPanel?.SetPrompt(text);
+#endif
             });
         }
 
         public void ShowTelegramConversation(string title, string instructions, IList<TelegramMessagePreview> messages)
         {
-            _lastRenderWasPrompt = false;
             pendingConversationUiActions.Enqueue(() =>
                 conversationPanelRenderer?.SetConversation(title, instructions, messages));
         }
 
-        private void OnInputPanelStatusChanged()
+        public void UpdateConversation()
         {
-            if (!_lastRenderWasPrompt) return;
-            string text = _lastPromptText;
-            pendingConversationUiActions.Enqueue(() =>
-            {
-                string display = text;
-                if (textEntryPanel != null && textEntryPanel.IsInputOpen)
-                    display = text + "\n[input panel: " + textEntryPanel.Status + "]";
-                conversationPanelRenderer?.SetText(display);
-            });
+#if DRAW_SAMPLE_CONTENT
+            conversationController?.Update();
+            ApplyPendingTextEntryPanelUpdates();
+            ApplyPendingConversationUiActions();
+#endif
         }
 
         private void ApplyPendingConversationUiActions()

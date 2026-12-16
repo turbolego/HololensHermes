@@ -178,39 +178,45 @@ cannot be reliably cancelled). Left/right arrows page the panel. Photo, Voice,
 Chats, Image/Text, Next, and Settings are also reachable by gaze and air tap.
 Incoming text is spoken automatically.
 
-**Native input (SharpDX / CoreWindow).** `HoloTextEntryPanel` uses
-`CoreTextEditContext` with a text input scope and manual `InputPane` requests.
-It creates and accesses these objects on the owning CoreWindow dispatcher,
-after activation. No XAML `TextBox`, `Popup`, or `DispatcherTimer` is created.
-The hidden-XAML approach shipped in v1.0.36.0 failed on a real HoloLens with
-`0x8001010E` during activation; a CoreWindow dispatcher alone does not provide
-a XAML application.
+**Native input fields.** The app now starts with `Application.Start` and a
+real XAML view before creating its separate SharpDX holographic view. This
+follows Microsoft's [XAML/holographic view-switching workflow](https://learn.microsoft.com/en-us/windows/mixed-reality/develop/native/using-xaml-with-holographic-directx-apps)
+for HoloLens 1. Text-entry modes switch to a visible, scrollable input page:
 
-CoreText range updates (including dictation, replacement, and deletion) are
-relayed through `TextEntryDelta`. While CoreText has focus, duplicate
-CoreWindow character events are ignored. CoreWindow still handles
-Enter/Escape/F1-F7 and physical Backspace; the latter also updates the
-CoreText buffer so a subsequent deletion is not applied twice. CoreWindow
-characters remain the fallback when CoreText is not focused.
+- API ID, phone number, chat selection and messages use labelled `TextBox`
+  controls. Air-tap the field to open the native HoloLens keyboard.
+- API hash, login code and two-step password use masked `PasswordBox` controls.
+- Settings has **Change Telegram API ID and hash** and **Log out** buttons;
+  no typing "1" or "2" is required. Destructive changes require confirmation.
+- **Continue** submits the field; **Send message** explicitly sends a message.
+  **Back to hologram** returns without submitting; Enter/Escape are supported
+  for physical keyboards. Closing the system keyboard alone does not submit.
 
-Air-tap the conversation body (away from the action buttons) in a text-entry
-mode to request the keyboard again with the current input. Closing the
-keyboard releases CoreText focus; it does not submit a Telegram message.
+The XAML and SharpDX views each own their UI objects. Form completion is
+dispatched to the conversation controller's thread as a complete text value,
+not replayed keystrokes; stale/double submissions are rejected. Telegram
+updates keep running while the form is visible, without rendering holographic
+frames. After submission the next field opens, or the app switches back to
+the holographic view. Air-tap the scene body to reopen the current form.
 
-**HoloLens 1 compatibility.** The CoreText layout callback supplies only
-screen-space `LayoutBounds`. Also setting `LayoutBoundsVisualPixels`
-reproduced a native startup crash on emulator OS 17763.134; do not restore
-those writes.
+This replaces both the unsuccessful CoreText-only `pane=requested` approach
+and the unsupported hidden XAML popup inside a non-XAML CoreWindow. No
+application-managed CoreText context, dummy caret bounds, or hidden input
+controls are used. The former CoreText `LayoutBoundsVisualPixels` startup
+crash path is removed with that bridge.
 
-For diagnosis, the prompt reports `context`, `focus`, and `pane`.
-`pane=requested` means only that Windows accepted `TryShow`, not that the
-keyboard appeared. `pane=shown` means a system `Showing` event was received,
-not independent visual confirmation. Hardware-keyboard presence can suppress
-the soft keyboard. Test actual keyboard visibility, single digits, Backspace,
-and Enter on HoloLens 1 without a connected Bluetooth keyboard, then test
-closing/reopening and settings input. Real-device verification is still
-required; build/unit-test success does not establish keyboard visibility.
-Retrieve the `InputPanel` logs via Device Portal → LocalCache → Logs.
+The signed x86 package has been launched on emulator OS 17763.134 and the
+visible phone-number form observed. Emulator keyboard/typing interaction
+could not be verified with the available desktop automation.
+On 2026-12-16, the user confirmed that the v1.0.45.0 native-input rewrite
+works on their HoloLens.
+
+Test on HoloLens 1 without a Bluetooth keyboard: air-tap each visible field,
+type and delete characters, submit, go back, reopen settings, and confirm
+the holographic scene returns. Emulator/PC hardware-keyboard presence can
+suppress the soft keyboard. Build/unit-test success does not establish actual
+keyboard visibility on the headset. Retrieve `NativeInput` and `InputPanel`
+logs via Device Portal → LocalCache → Logs.
 
 Messages wrap to their measured height; only the newest rows that fit are
 drawn, and photo thumbnails preserve their aspect ratio inside a reserved image

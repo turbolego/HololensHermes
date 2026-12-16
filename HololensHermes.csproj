@@ -66,6 +66,9 @@
   <PropertyGroup Condition="'$(EnableTdLib)' == 'true'">
     <DefineConstants>$(DefineConstants);TDLIB</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
 
   <ItemGroup Condition="'$(EnableTdLib)' == 'true'">
     <Reference Include="$(TdLibDirectory)\Telegram.Td.winmd">
@@ -82,6 +85,7 @@
     <Compile Include="AppView.cs" />
     <Compile Include="AppViewSource.cs" />
     <Compile Include="Program.cs" />
+    <Compile Include="NativeInputApplication.cs" />
     <Compile Include="Common\CameraResources.cs" />
     <Compile Include="Common\DeviceResources.cs" />
     <Compile Include="Common\DispatcherSynchronizationContext.cs" />
@@ -126,6 +130,7 @@
     <Compile Include="Services\TelegramConversationController.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TextEntryDelta.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\HoloTextEntryPanel.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\TextEntryRequest.cs" />
     <Compile Include="Services\FloorPlanService.cs" />
     <Compile Include="Services\GuidanceFeedbackService.cs" />
     <Compile Include="Services\HologramPackageReader.cs" />
@@ -146,6 +151,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ApplicationDefinition Include="NativeInputApplication.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </ApplicationDefinition>
     <AppxManifest Include="Package.appxmanifest">
       <SubType>Designer</SubType>
     </AppxManifest>
