@@ -25,6 +25,12 @@ namespace HololensHermes.Tests
         }
 
         [Fact]
+        public void FooterLabelsAndActionsStayAligned()
+        {
+            Assert.Equal(ConversationGestureLayout.Actions.Length, ConversationGestureLayout.Labels.Length);
+        }
+
+        [Fact]
         public void GazeOutsideFooterBehindPanelOrWithoutDirectionDoesNotSelect()
         {
             var world = Matrix4x4.CreateTranslation(0, 0, -2);

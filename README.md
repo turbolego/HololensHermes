@@ -171,12 +171,23 @@ the phone camera cannot be used from inside the headset.
 Select the intended chat carefully: this signs in to your actual Telegram
 account.
 
-**Keyboard / input.** **Enter** composes and sends; **F3** photo; **F4** a
-30-second voice note; **F5** chats; **F2** the latest photo; **F1** twice signs
+**Keyboard / input.** **Enter** composes and sends; **F3** photo; **F4** start a
+voice note; **F5** chats; **F2** the latest photo; **F1** twice signs
 out. **Escape** cancels capture/composition and stops speech (submitted messages
 cannot be reliably cancelled). Left/right arrows page the panel. Photo, Voice,
-Chats, Image/Text, Next, and Settings are also reachable by gaze and air tap.
-Incoming text is spoken automatically.
+Chats, Image/Text, Next, Settings, Stop, and Auto are also reachable by gaze and
+air tap. Incoming text is spoken automatically.
+
+**Voice notes.** F4 starts recording. The footer **Stop** button (or **F9**) sends
+the audio recorded so far, so short answers do not have to fill the 30-second
+maximum; **Escape** discards the take. Recording stops by itself at 30 seconds.
+The footer **Auto** checkbox (or **F8**) toggles continuous voice mode, which
+persists across sessions. When enabled, after a Hermes reply has finished
+playing (text-to-speech or an incoming voice note) and the agent is idle, the
+app starts recording automatically. It stops and sends the take after five
+seconds of silence, or at 30 seconds if speech continues; a take with no speech
+is discarded and the app waits for the next reply. Continuous mode applies to
+the selected Telegram bot chat.
 
 **Native input fields.** The app now starts with `Application.Start` and a
 real XAML view before creating its separate SharpDX holographic view. This
@@ -359,6 +370,7 @@ HololensHermes/
 │   ├── TelegramChatsLoader.cs / TelegramPhoneInput.cs / TelegramSendTracker.cs
 │   ├── TelegramApiCredentialsStore.cs / TelegramDatabaseKeyStore.cs / TelegramApiCredentials.cs
 │   ├── TelegramQrCode.cs / TelegramQrMatrix.cs / TelegramVoiceEncoder.cs
+│   ├── VoiceRecorder.cs / VoiceActivityDetector.cs / ContinuousVoiceSettings.cs
 │   ├── HologramPackageReader.cs # Bounded ZIP, manifest, checksum, and GLB validation
 │   ├── HologramSenderPolicy.cs  # Trusted-bot sender gate
 │   ├── HermesApiService.cs     # Prototype HTTPS client to Hermes backend

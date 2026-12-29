@@ -20,6 +20,8 @@ namespace HololensHermes.Services
     {
         private const int MaxPhotoThumbnailBytes = 512 * 1024;
         private const int VoicePlaybackMaxBytes = 32 * 1024 * 1024;
+        private static readonly TimeSpan ContinuousSilence = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan AutoStartDelay = TimeSpan.FromSeconds(1);
 
         private readonly MediaPlayer voicePlayer = new MediaPlayer();
 
@@ -68,6 +70,14 @@ namespace HololensHermes.Services
         private bool loadingPhotoThumbnail;
         private int activeHologramDownloads;
         private CancellationTokenSource captureCancellation;
+        private VoiceRecorder voiceRecorder;
+        private bool recordingAuto;
+        private bool startingVoiceRecording;
+        private bool voiceOperationRunning;
+        private bool continuousVoiceMode;
+        private bool awaitingHermesPlayback;
+        private bool voicePlaybackActive;
+        private DateTime lastHermesMessageUtc = DateTime.MinValue;
         private TdApi.MessagePhoto lastPhoto;
         private long lastPhotoMessageId;
         private bool showingImage;
@@ -79,15 +89,25 @@ namespace HololensHermes.Services
         private Mode settingsOriginMode;
         private string settingsOriginInput;
         private Mode confirmationReturnMode;
+<<<<<<< HEAD
         private readonly Action<TextEntryRequest> editingChanged;
         private readonly TextEntrySession textEntrySession = new TextEntrySession();
+=======
+        private readonly Action<bool, string> editingChanged;
+        private readonly Func<bool> isSpeechIdle;
+>>>>>>> e25dd90 (voice: add stop-send and continuous voice mode)
 
         public TelegramConversationController(Action<string> show,
             Action<string, string, IList<TelegramMessagePreview>> showConversation,
             Func<byte[], string, CancellationToken, Task> showImage, Action<HologramPackage> showHologram,
             Action removeLatestHologram, Func<string, Task> speak, Action stopSpeech,
+<<<<<<< HEAD
             MediaCaptureService capture,
             Action<TextEntryRequest> editingChanged = null)
+=======
+            MediaCaptureService capture, Func<bool> isSpeechIdle = null,
+            Action<bool, string> editingChanged = null)
+>>>>>>> e25dd90 (voice: add stop-send and continuous voice mode)
         {
             this.show = show ?? throw new ArgumentNullException("show");
             this.showConversation = showConversation ?? throw new ArgumentNullException("showConversation");
@@ -97,7 +117,11 @@ namespace HololensHermes.Services
             this.speak = speak ?? throw new ArgumentNullException("speak");
             this.stopSpeech = stopSpeech ?? throw new ArgumentNullException("stopSpeech");
             this.capture = capture ?? throw new ArgumentNullException("capture");
+            this.isSpeechIdle = isSpeechIdle ?? (() => true);
             this.editingChanged = editingChanged;
+            voicePlayer.MediaEnded += (s, e) => voicePlaybackActive = false;
+            voicePlayer.MediaFailed += (s, e) => voicePlaybackActive = false;
+            continuousVoiceMode = ContinuousVoiceSettings.Load();
             try
             {
                 var credentials = credentialsStore.Load();
@@ -112,6 +136,12 @@ namespace HololensHermes.Services
                     "Enter your Telegram application API ID from my.telegram.org:");
             }
             NotifyEditingState();
+        }
+
+        /// <summary>True when continuous voice mode is enabled (persisted).</summary>
+        public bool ContinuousVoiceMode
+        {
+            get { return continuousVoiceMode; }
         }
 
         /// <summary>
@@ -175,6 +205,11 @@ namespace HololensHermes.Services
             if (key == ConversationKey.Escape)
             {
                 stopSpeech();
+                if (IsVoiceRecording())
+                {
+                    DiscardVoiceRecording();
+                    return;
+                }
                 if (captureCancellation != null) captureCancellation.Cancel();
                 if (mode == Mode.Settings)
                     RestoreSettingsOrigin();
@@ -210,6 +245,10 @@ namespace HololensHermes.Services
             }
             else if (key == ConversationKey.Enter)
                 AcceptInput();
+            else if (key == ConversationKey.Stop && IsVoiceRecording())
+                StopVoiceRecordingAsync(false);
+            else if (key == ConversationKey.ContinuousVoice && mode == Mode.Viewing)
+                ToggleContinuousVoiceMode();
             else if (key == ConversationKey.Pair && mode == Mode.Viewing)
                 StartOperation(RefreshChatsAsync, Mode.Chats);
             else if (key == ConversationKey.RemoveHologram && mode == Mode.Viewing)
@@ -218,9 +257,9 @@ namespace HololensHermes.Services
                 ShowConversation();
             }
             else if (key == ConversationKey.Photo && mode == Mode.Viewing)
-                StartOperation(() => CaptureAndSendAsync(false), Mode.Viewing);
+                StartOperation(() => CapturePhotoAndSendAsync(), Mode.Viewing);
             else if (key == ConversationKey.Voice && mode == Mode.Viewing)
-                StartOperation(() => CaptureAndSendAsync(true), Mode.Viewing);
+                StartVoiceRecordingAsync(false);
             else if (key == ConversationKey.ToggleImage && mode == Mode.Viewing && lastPhoto != null)
             {
                 if (showingImage) ShowConversation();
@@ -248,7 +287,8 @@ namespace HololensHermes.Services
 
         public void Update()
         {
-            if (disposed || updateFailed || client == null || processingAuthorization || sendingMedia || loadingChat) return;
+            if (disposed || updateFailed || client == null || processingAuthorization || loadingChat) return;
+            UpdateVoiceMode();
             try
             {
                 TdApi.BaseObject update;
@@ -319,6 +359,208 @@ namespace HololensHermes.Services
             }
         }
 
+        private bool IsVoiceRecording()
+        {
+            return voiceRecorder != null && voiceRecorder.IsRecording;
+        }
+
+        private void UpdateVoiceMode()
+        {
+            if (voiceOperationRunning || startingVoiceRecording) return;
+
+            if (IsVoiceRecording())
+            {
+                if (voiceRecorder.Elapsed >= ConversationSession.MaximumVoiceDuration)
+                {
+                    StopVoiceRecordingAsync(!recordingAuto);
+                    return;
+                }
+                if (!recordingAuto) return;
+                if ((voiceRecorder.HasSpeech && voiceRecorder.TimeSinceSpeech >= ContinuousSilence) ||
+                    (!voiceRecorder.HasSpeech && voiceRecorder.Elapsed >= ContinuousSilence))
+                {
+                    StopVoiceRecordingAsync(true);
+                    return;
+                }
+                return;
+            }
+
+            if (!continuousVoiceMode || !awaitingHermesPlayback || voicePlaybackActive) return;
+            if (mode != Mode.Viewing || sendingMedia || loadingChat) return;
+            if (!isSpeechIdle()) return;
+            if (DateTime.UtcNow - lastHermesMessageUtc < AutoStartDelay) return;
+            StartVoiceRecordingAsync(true);
+        }
+
+        private async Task StartVoiceRecordingAsync(bool auto)
+        {
+            if (voiceOperationRunning || startingVoiceRecording) return;
+            if (IsVoiceRecording()) return;
+
+            startingVoiceRecording = true;
+            VoiceRecorder recorder = null;
+            try
+            {
+                recorder = new VoiceRecorder();
+                await recorder.StartAsync(CancellationToken.None);
+                voiceRecorder = recorder;
+                recordingAuto = auto;
+                SetMode(Mode.Busy);
+                ShowVoiceRecordingUi();
+            }
+            catch (Exception ex)
+            {
+                if (recorder != null) recorder.Dispose();
+                voiceRecorder = null;
+                recordingAuto = false;
+                SetMode(Mode.Viewing);
+                ReportError("Could not start voice recording", ex);
+            }
+            finally
+            {
+                startingVoiceRecording = false;
+            }
+        }
+
+        private void ShowVoiceRecordingUi()
+        {
+            if (!IsVoiceRecording()) return;
+            int seconds = (int)voiceRecorder.Elapsed.TotalSeconds;
+            show(recordingAuto
+                ? "Listening (" + seconds + "s). It stops after 5 seconds of silence or 30 seconds; press Stop to send now."
+                : "Recording (" + seconds + "s). Press Stop to send or Escape to discard.");
+        }
+
+        private async Task StopVoiceRecordingAsync(bool auto)
+        {
+            if (voiceOperationRunning || voiceRecorder == null || !voiceRecorder.IsRecording) return;
+
+            voiceOperationRunning = true;
+            VoiceRecorder recorder = voiceRecorder;
+            voiceRecorder = null;
+            recordingAuto = false;
+            SetMode(Mode.Busy);
+            show("Sending voice note...");
+            try
+            {
+                byte[] wav = await recorder.StopAsync(CancellationToken.None);
+                if (wav == null)
+                {
+                    SetMode(Mode.Viewing);
+                    ShowConversation();
+                    return;
+                }
+                if (!recorder.HasSpeech)
+                {
+                    show(auto
+                        ? "No speech detected; continuous mode will wait for the next reply."
+                        : "No speech detected; nothing sent.");
+                    SetMode(Mode.Viewing);
+                    ShowConversation();
+                    return;
+                }
+
+                int durationSeconds = GetWavDurationSeconds(wav);
+                byte[] audio = await Task.Run(() => TelegramVoiceEncoder.Encode(wav));
+                await SendVoiceNoteAsync(audio, durationSeconds);
+            }
+            catch (Exception ex)
+            {
+                ReportError("Could not send voice message", ex);
+                SetMode(Mode.Viewing);
+                ShowConversation();
+            }
+            finally
+            {
+                recorder.Dispose();
+                voiceOperationRunning = false;
+            }
+        }
+
+        private void DiscardVoiceRecording()
+        {
+            if (voiceRecorder == null) return;
+            VoiceRecorder recorder = voiceRecorder;
+            voiceRecorder = null;
+            recordingAuto = false;
+            recorder.Dispose();
+            SetMode(Mode.Viewing);
+            show("Voice recording discarded.");
+            ShowConversation();
+        }
+
+        private void ToggleContinuousVoiceMode()
+        {
+            continuousVoiceMode = !continuousVoiceMode;
+            ContinuousVoiceSettings.Save(continuousVoiceMode);
+            ShowConversation();
+        }
+
+        private async Task SendVoiceNoteAsync(byte[] audio, int durationSeconds)
+        {
+            var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(
+                "telegram-" + Guid.NewGuid().ToString("N") + ".ogg",
+                CreationCollisionOption.FailIfExists);
+            bool requestStarted = false;
+            try
+            {
+                await FileIO.WriteBytesAsync(file, audio);
+                if (disposed) { await file.DeleteAsync(); return; }
+                var local = new TdApi.InputFileLocal(file.Path);
+                var content = new TdApi.InputMessageVoiceNote
+                {
+                    VoiceNote = new TdApi.InputVoiceNote(local, durationSeconds, new byte[0])
+                };
+                show("Sending to Telegram...");
+                sendingMedia = true;
+                requestStarted = true;
+                var message = (TdApi.Message)await client.SendAsync(new TdApi.SendMessage
+                {
+                    ChatId = chatId,
+                    InputMessageContent = content
+                });
+                if (disposed) return;
+                if (message.SendingState == null) await file.DeleteAsync();
+                else uploads[Tuple.Create(message.ChatId, message.Id)] = file;
+                SetMode(Mode.Viewing);
+                AddMessage(message, false);
+                ShowConversation();
+            }
+            catch (Exception ex)
+            {
+                if (!requestStarted || ex is TdLibException)
+                    await file.DeleteAsync();
+                throw;
+            }
+            finally { sendingMedia = false; }
+        }
+
+        private static int GetWavDurationSeconds(byte[] wav)
+        {
+            if (wav == null || wav.Length < 44) return 1;
+            int position = 12;
+            while (position + 8 <= wav.Length)
+            {
+                string id = Encoding.ASCII.GetString(wav, position, 4);
+                uint size = BitConverter.ToUInt32(wav, position + 4);
+                int dataStart = position + 8;
+                if (id == "data")
+                {
+                    long bytes = Math.Min((long)size, wav.Length - dataStart);
+                    return Math.Max(1, (int)Math.Round((bytes / 2.0) / 48000.0));
+                }
+                position = dataStart + (int)size + (int)(size & 1);
+            }
+            return 1;
+        }
+
+        private bool IsHermesMessage(TdApi.Message message)
+        {
+            if (message == null || message.IsOutgoing) return false;
+            var sender = message.SenderId as TdApi.MessageSenderUser;
+            return selectedBotUserId > 0 && sender != null && sender.UserId == selectedBotUserId;
+        }
+
         private async void RecoverUpdates()
         {
             processingAuthorization = true;
@@ -353,9 +595,16 @@ namespace HololensHermes.Services
                 var actions = ConversationGestureAction.NextPage;
                 if (CanOpenSettings()) actions |= ConversationGestureAction.Settings;
                 if (mode == Mode.Viewing)
+                {
                     actions |= ConversationGestureAction.Pair | ConversationGestureAction.Photo |
-                        ConversationGestureAction.Voice |
-                        (lastPhoto != null ? ConversationGestureAction.Image : ConversationGestureAction.None);
+                        ConversationGestureAction.ContinuousVoice;
+                    actions |= IsVoiceRecording()
+                        ? ConversationGestureAction.Stop
+                        : ConversationGestureAction.Voice;
+                    if (lastPhoto != null) actions |= ConversationGestureAction.Image;
+                }
+                else if (IsVoiceRecording())
+                    actions |= ConversationGestureAction.Stop | ConversationGestureAction.Cancel;
                 else if (captureCancellation != null)
                     actions |= ConversationGestureAction.Cancel;
                 return actions;
@@ -369,6 +618,8 @@ namespace HololensHermes.Services
             else if (action == ConversationGestureAction.Pair) KeyDown(ConversationKey.Pair);
             else if (action == ConversationGestureAction.Photo) KeyDown(ConversationKey.Photo);
             else if (action == ConversationGestureAction.Voice) KeyDown(ConversationKey.Voice);
+            else if (action == ConversationGestureAction.Stop) KeyDown(ConversationKey.Stop);
+            else if (action == ConversationGestureAction.ContinuousVoice) KeyDown(ConversationKey.ContinuousVoice);
             else if (action == ConversationGestureAction.Image) KeyDown(ConversationKey.ToggleImage);
             else if (action == ConversationGestureAction.Cancel) KeyDown(ConversationKey.Escape);
         }
@@ -573,6 +824,17 @@ namespace HololensHermes.Services
             lastPhotoMessageId = 0;
             showingImage = false;
             selectedBotUserId = 0;
+            if (voiceRecorder != null)
+            {
+                voiceRecorder.Dispose();
+                voiceRecorder = null;
+            }
+            recordingAuto = false;
+            startingVoiceRecording = false;
+            voiceOperationRunning = false;
+            awaitingHermesPlayback = false;
+            voicePlaybackActive = false;
+            lastHermesMessageUtc = DateTime.MinValue;
         }
 
         private void AcceptInput()
@@ -933,6 +1195,12 @@ namespace HololensHermes.Services
             if (disposed) return;
             foreach (var message in history.MessagesValue)
                 if (message != null) AddMessage(message, false);
+            // History is not a turn: wait for a new Hermes reply before arming
+            // continuous recording, otherwise opening an old chat would start
+            // recording immediately.
+            awaitingHermesPlayback = false;
+            lastHermesMessageUtc = DateTime.MinValue;
+            voicePlaybackActive = false;
             SetMode(Mode.Viewing);
             ShowConversation();
             var latestModel = OrderedMessages().Where(item => !item.IsOutgoing && IsHologramDocument(item))
@@ -959,6 +1227,13 @@ namespace HololensHermes.Services
             if (isNew && speakIncoming && !message.IsOutgoing && text != null &&
                 text.Text != null && !string.IsNullOrWhiteSpace(text.Text.Text))
                 SpeakMessage(text.Text.Text);
+            if (isNew && !message.IsOutgoing && IsHermesMessage(message))
+            {
+                lastHermesMessageUtc = DateTime.UtcNow;
+                awaitingHermesPlayback = true;
+            }
+            else if (message.IsOutgoing)
+                awaitingHermesPlayback = false;
             if (isNew && speakIncoming && !message.IsOutgoing && IsHologramDocument(message))
                 QueueHologramDownload(message);
             var voice = message.Content as TdApi.MessageVoiceNote;
@@ -1013,6 +1288,9 @@ namespace HololensHermes.Services
             var instructions = "Enter: message  F3: photo  F4: voice  F5: chats  F7: remove last hologram";
             instructions += "  F1: sign out";
             if (lastPhoto != null) instructions += "  F2: latest image";
+            instructions += continuousVoiceMode ? "  Auto [x]" : "  Auto [ ]";
+            if (IsVoiceRecording())
+                instructions = "Recording... Stop sends the voice note, Escape discards it.";
             showConversation(chatTitle ?? "Telegram", instructions, previews);
             LoadVisiblePhotoThumbnail();
         }
@@ -1267,25 +1545,23 @@ namespace HololensHermes.Services
             }
         }
 
-        private async Task CaptureAndSendAsync(bool voice)
+        private async Task CapturePhotoAndSendAsync()
         {
-            show(voice ? "Recording a 30-second voice note. Escape cancels." : "Capturing photo. Escape cancels.");
+            show("Capturing photo. Escape cancels.");
             byte[] data;
             using (var cancellation = new CancellationTokenSource())
             {
                 captureCancellation = cancellation;
                 try
                 {
-                    data = voice
-                        ? await capture.RecordTelegramVoiceAsync(TimeSpan.FromSeconds(30), cancellation.Token)
-                        : await capture.CapturePhotoAsync(cancellation.Token);
+                    data = await capture.CapturePhotoAsync(cancellation.Token);
                     cancellation.Token.ThrowIfCancellationRequested();
                 }
                 finally { captureCancellation = null; }
             }
             if (disposed) return;
             var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(
-                "telegram-" + Guid.NewGuid().ToString("N") + (voice ? ".ogg" : ".jpg"),
+                "telegram-" + Guid.NewGuid().ToString("N") + ".jpg",
                 CreationCollisionOption.FailIfExists);
             bool requestStarted = false;
             try
@@ -1293,15 +1569,10 @@ namespace HololensHermes.Services
                 await FileIO.WriteBytesAsync(file, data);
                 if (disposed) { await file.DeleteAsync(); return; }
                 var local = new TdApi.InputFileLocal(file.Path);
-                TdApi.InputMessageContent content = voice
-                    ? (TdApi.InputMessageContent)new TdApi.InputMessageVoiceNote
-                    {
-                        VoiceNote = new TdApi.InputVoiceNote(local, 30, new byte[0])
-                    }
-                    : new TdApi.InputMessagePhoto
-                    {
-                        Photo = new TdApi.InputPhoto { Photo = local, AddedStickerFileIds = new int[0] }
-                    };
+                TdApi.InputMessageContent content = new TdApi.InputMessagePhoto
+                {
+                    Photo = new TdApi.InputPhoto { Photo = local, AddedStickerFileIds = new int[0] }
+                };
                 show("Sending to Telegram...");
                 sendingMedia = true;
                 requestStarted = true;
@@ -1424,11 +1695,13 @@ namespace HololensHermes.Services
                     }
                 }
                 if (disposed) return;
+                voicePlaybackActive = true;
                 voicePlayer.Source = MediaSource.CreateFromUri(new Uri(file.Path));
                 voicePlayer.Play();
             }
             catch (Exception ex)
             {
+                voicePlaybackActive = false;
                 if (disposed) return;
                 AppLogger.Error("TelegramVoicePlayback", "Could not play voice message", ex);
                 show("Voice message could not be played on this device.");
@@ -1499,6 +1772,11 @@ namespace HololensHermes.Services
             sendTracker.Clear();
             stopSpeech();
             voicePlayer.Dispose();
+            if (voiceRecorder != null)
+            {
+                voiceRecorder.Dispose();
+                voiceRecorder = null;
+            }
             if (client != null) client.Dispose();
         }
     }

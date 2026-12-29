@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace HololensHermes.Services
 {
-    internal enum ConversationKey { Escape, Configure, Backspace, Enter, Photo, Voice, ToggleImage, Pair, CheckPairing, Settings, RemoveHologram }
+    internal enum ConversationKey { Escape, Configure, Backspace, Enter, Photo, Voice, Stop, ContinuousVoice, ToggleImage, Pair, CheckPairing, Settings, RemoveHologram }
 
     /// <summary>Keyboard-driven interaction for a configured relay session.</summary>
     internal sealed class ConversationController : IDisposable
@@ -139,6 +139,12 @@ namespace HololensHermes.Services
                 if (_lastImage != null) actions |= ConversationGestureAction.Image;
                 return actions;
             }
+        }
+
+        /// <summary>The relay path has no continuous voice mode.</summary>
+        public bool ContinuousVoiceMode
+        {
+            get { return false; }
         }
 
         internal void ActivateGesture(ConversationGestureAction action)
