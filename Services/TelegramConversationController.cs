@@ -499,12 +499,7 @@ namespace HololensHermes.Services
                 await FileIO.WriteBytesAsync(file, audio);
                 if (disposed) { await file.DeleteAsync(); return; }
                 var local = new TdApi.InputFileLocal(file.Path);
-                var voiceNote = new TdApi.InputVoiceNote
-                {
-                    Local = local,
-                    Duration = durationSeconds,
-                    Data = new byte[0]
-                };
+                var voiceNote = new TdApi.InputVoiceNote(local, durationSeconds, new byte[0]);
                 var content = new TdApi.InputMessageVoiceNote { VoiceNote = voiceNote };
                 show("Sending to Telegram...");
                 sendingMedia = true;
