@@ -340,7 +340,7 @@ namespace HololensHermes.Content
                     var label = action == ConversationGestureAction.Image && _imagePixels != null
                         ? "Text"
                         : action == ConversationGestureAction.ContinuousVoice
-                            ? (_continuousVoiceMode ? "Auto [x]" : "Auto [ ]")
+                            ? (_continuousVoiceMode ? "Cont [x]" : "Cont [ ]")
                             : ConversationGestureLayout.Labels[i];
                     if (enabled && action == _hoveredAction)
                         target.FillRectangle(new RawRectangleF(left, ConversationGestureLayout.FooterTop, right, Height), highlight);

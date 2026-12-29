@@ -1291,7 +1291,9 @@ namespace HololensHermes.Services
             var instructions = "Enter: message  F3: photo  F4: voice  F5: chats  F7: remove last hologram";
             instructions += "  F1: sign out";
             if (lastPhoto != null) instructions += "  F2: latest image";
-            instructions += continuousVoiceMode ? "  Auto [x]" : "  Auto [ ]";
+            instructions += continuousVoiceMode
+                ? "  Enable continuous voice mode [x]"
+                : "  Enable continuous voice mode [ ]";
             if (IsVoiceRecording())
                 instructions = "Recording... Stop sends the voice note, Escape discards it.";
             showConversation(chatTitle ?? "Telegram", instructions, previews);
