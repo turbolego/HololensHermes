@@ -89,25 +89,17 @@ namespace HololensHermes.Services
         private Mode settingsOriginMode;
         private string settingsOriginInput;
         private Mode confirmationReturnMode;
-<<<<<<< HEAD
         private readonly Action<TextEntryRequest> editingChanged;
         private readonly TextEntrySession textEntrySession = new TextEntrySession();
-=======
-        private readonly Action<bool, string> editingChanged;
         private readonly Func<bool> isSpeechIdle;
->>>>>>> e25dd90 (voice: add stop-send and continuous voice mode)
 
         public TelegramConversationController(Action<string> show,
             Action<string, string, IList<TelegramMessagePreview>> showConversation,
             Func<byte[], string, CancellationToken, Task> showImage, Action<HologramPackage> showHologram,
             Action removeLatestHologram, Func<string, Task> speak, Action stopSpeech,
-<<<<<<< HEAD
             MediaCaptureService capture,
-            Action<TextEntryRequest> editingChanged = null)
-=======
-            MediaCaptureService capture, Func<bool> isSpeechIdle = null,
-            Action<bool, string> editingChanged = null)
->>>>>>> e25dd90 (voice: add stop-send and continuous voice mode)
+            Action<TextEntryRequest> editingChanged = null,
+            Func<bool> isSpeechIdle = null)
         {
             this.show = show ?? throw new ArgumentNullException("show");
             this.showConversation = showConversation ?? throw new ArgumentNullException("showConversation");
