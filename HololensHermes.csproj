@@ -140,6 +140,7 @@
     <Compile Include="Services\RoomMapExporter.cs" />
     <Compile Include="Services\RoomMeshAccumulator.cs" />
     <Compile Include="Services\RoomMeshDecimator.cs" />
+    <Compile Include="Services\SpatialMeshBufferDecoder.cs" />
     <Compile Include="Services\HologramSenderPolicy.cs" />
     <Compile Include="Services\CalibrationService.cs" />
     <Compile Include="Services\SpatialMappingService.cs" />

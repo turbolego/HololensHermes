@@ -44,6 +44,7 @@
     <Compile Include="../../Services/RoomMapExporter.cs" Link="Services/RoomMapExporter.cs" />
     <Compile Include="../../Services/RoomMeshAccumulator.cs" Link="Services/RoomMeshAccumulator.cs" />
     <Compile Include="../../Services/RoomMeshDecimator.cs" Link="Services/RoomMeshDecimator.cs" />
+    <Compile Include="../../Services/SpatialMeshBufferDecoder.cs" Link="Services/SpatialMeshBufferDecoder.cs" />
     <Compile Include="../../Services/HologramSenderPolicy.cs" Link="Services/HologramSenderPolicy.cs" />
     <Compile Include="../../Services/LocalizationService.cs" Link="Services/LocalizationService.cs" />
     <Compile Include="../../Relay/TurnBridge.cs" Link="Relay/TurnBridge.cs" />
