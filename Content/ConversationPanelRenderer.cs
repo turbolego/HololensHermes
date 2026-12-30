@@ -48,6 +48,7 @@ namespace HololensHermes.Content
         private IList<TelegramMessagePreview> _conversationMessages;
         private ConversationGestureAction _gestureActions;
         private ConversationGestureAction _hoveredAction;
+        private bool _continuousVoiceMode;
         private IList<ConversationMessageFlowRow> _visibleMessageRows =
             new List<ConversationMessageFlowRow>();
 
@@ -197,6 +198,16 @@ namespace HololensHermes.Content
             if (_ready) UpdateTexture();
         }
 
+        public bool ContinuousVoiceMode
+        {
+            set
+            {
+                if (_continuousVoiceMode == value) return;
+                _continuousVoiceMode = value;
+                if (_ready) UpdateTexture();
+            }
+        }
+
         public ConversationGestureAction HitTest(Windows.UI.Input.Spatial.SpatialPointerPose headPose)
         {
             if (!_ready || !_placed || headPose == null) return ConversationGestureAction.None;
@@ -327,7 +338,10 @@ namespace HololensHermes.Content
                     var enabled = (_gestureActions & action) != 0 &&
                         (action != ConversationGestureAction.NextPage || CanAdvancePage);
                     var label = action == ConversationGestureAction.Image && _imagePixels != null
-                        ? "Text" : ConversationGestureLayout.Labels[i];
+                        ? "Text"
+                        : action == ConversationGestureAction.ContinuousVoice
+                            ? (_continuousVoiceMode ? "Cont [x]" : "Cont [ ]")
+                            : ConversationGestureLayout.Labels[i];
                     if (enabled && action == _hoveredAction)
                         target.FillRectangle(new RawRectangleF(left, ConversationGestureLayout.FooterTop, right, Height), highlight);
                     target.DrawText(label, footerFormat,

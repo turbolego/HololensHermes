@@ -126,6 +126,9 @@
     <Compile Include="Services\TelegramQrMatrix.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TelegramChatsLoader.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TelegramVoiceEncoder.cs" Condition="'$(EnableTdLib)' == 'true'" />
+    <Compile Include="Services\VoiceActivityDetector.cs" />
+    <Compile Include="Services\VoiceRecorder.cs" />
+    <Compile Include="Services\ContinuousVoiceSettings.cs" />
     <Compile Include="Services\TelegramSendTracker.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TelegramConversationController.cs" Condition="'$(EnableTdLib)' == 'true'" />
     <Compile Include="Services\TextEntryDelta.cs" Condition="'$(EnableTdLib)' == 'true'" />

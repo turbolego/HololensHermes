@@ -26,6 +26,17 @@ namespace HololensHermes.Services
         private string lastPrompt = string.Empty;
         private DateTimeOffset lastAnnouncementUtc = DateTimeOffset.MinValue;
 
+        public GuidanceFeedbackService()
+        {
+            player.MediaEnded += (s, e) => { lock (speechSync) playingStream = null; };
+            player.MediaFailed += (s, e) => { lock (speechSync) playingStream = null; };
+        }
+
+        public bool IsSpeaking
+        {
+            get { lock (speechSync) return playingStream != null; }
+        }
+
         public async Task AnnounceIfChangedAsync(string prompt, bool urgent)
         {
             if (string.IsNullOrWhiteSpace(prompt))
