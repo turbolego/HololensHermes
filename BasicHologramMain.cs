@@ -171,6 +171,7 @@ namespace HololensHermes
                 package => pendingHologramPackages.Enqueue(package),
                 () => pendingHologramRemovals.Enqueue(true),
                 conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService(),
+                new RoomMapCaptureService(),
                 request =>
                 {
                     AppLogger.Info("InputPanel", "Native form mode=" + (request == null ? "none" : request.Mode));

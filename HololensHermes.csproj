@@ -137,9 +137,14 @@
     <Compile Include="Services\FloorPlanService.cs" />
     <Compile Include="Services\GuidanceFeedbackService.cs" />
     <Compile Include="Services\HologramPackageReader.cs" />
+    <Compile Include="Services\RoomMapExporter.cs" />
+    <Compile Include="Services\RoomMeshAccumulator.cs" />
+    <Compile Include="Services\RoomMeshDecimator.cs" />
     <Compile Include="Services\HologramSenderPolicy.cs" />
     <Compile Include="Services\CalibrationService.cs" />
     <Compile Include="Services\SpatialMappingService.cs" />
+    <Compile Include="Services\RoomMapCaptureService.cs" />
+    <Compile Include="Services\SpatialMeshBufferReader.cs" />
     <Compile Include="Services\AnchorStoreService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

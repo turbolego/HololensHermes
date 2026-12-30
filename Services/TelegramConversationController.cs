@@ -92,12 +92,15 @@ namespace HololensHermes.Services
         private readonly Action<TextEntryRequest> editingChanged;
         private readonly TextEntrySession textEntrySession = new TextEntrySession();
         private readonly Func<bool> isSpeechIdle;
+        private readonly RoomMapCaptureService _roomMapCapture;
+        private bool _roomMapUpdating;
 
         public TelegramConversationController(Action<string> show,
             Action<string, string, IList<TelegramMessagePreview>> showConversation,
             Func<byte[], string, CancellationToken, Task> showImage, Action<HologramPackage> showHologram,
             Action removeLatestHologram, Func<string, Task> speak, Action stopSpeech,
             MediaCaptureService capture,
+            RoomMapCaptureService roomMapCapture,
             Action<TextEntryRequest> editingChanged = null,
             Func<bool> isSpeechIdle = null)
         {
@@ -108,7 +111,8 @@ namespace HololensHermes.Services
             this.removeLatestHologram = removeLatestHologram ?? throw new ArgumentNullException("removeLatestHologram");
             this.speak = speak ?? throw new ArgumentNullException("speak");
             this.stopSpeech = stopSpeech ?? throw new ArgumentNullException("stopSpeech");
-            this.capture = capture ?? throw new ArgumentNullException("capture");
+            this.capture = capture ?? throw new ArgumentNullException(nameof(capture));
+            this._roomMapCapture = roomMapCapture ?? throw new ArgumentNullException(nameof(roomMapCapture));
             this.isSpeechIdle = isSpeechIdle ?? (() => true);
             this.editingChanged = editingChanged;
             voicePlayer.MediaEnded += (s, e) => voicePlaybackActive = false;
@@ -241,6 +245,8 @@ namespace HololensHermes.Services
                 StopVoiceRecordingAsync(false);
             else if (key == ConversationKey.ContinuousVoice && mode == Mode.Viewing)
                 ToggleContinuousVoiceMode();
+            else if (key == ConversationKey.RoomMap && mode == Mode.Viewing)
+                _ = UpdateRoomMapAsync();
             else if (key == ConversationKey.Pair && mode == Mode.Viewing)
                 StartOperation(RefreshChatsAsync, Mode.Chats);
             else if (key == ConversationKey.RemoveHologram && mode == Mode.Viewing)
@@ -488,6 +494,81 @@ namespace HololensHermes.Services
             ShowConversation();
         }
 
+        private async Task UpdateRoomMapAsync()
+        {
+            if (_roomMapUpdating) return;
+            _roomMapUpdating = true;
+            show("Updating room map. Look around, then keep still.");
+            try
+            {
+                var result = await _roomMapCapture.CaptureAsync();
+                show($"Room map ready: {result.TriangleCount} triangles. Sending to Telegram...");
+                await SendRoomMapPackageAsync(result.PackageBytes, result.AssetId);
+                show("Room map sent.");
+                ShowConversation();
+            }
+            catch (Exception ex)
+            {
+                show("Room map failed: " + ex.Message);
+                ShowConversation();
+            }
+            finally
+            {
+                _roomMapUpdating = false;
+            }
+        }
+
+        private async Task SendRoomMapPackageAsync(byte[] package, string assetId)
+        {
+            var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(
+                "roommap-" + assetId + ".zip",
+                CreationCollisionOption.FailIfExists);
+            bool requestStarted = false;
+            try
+            {
+                await FileIO.WriteBytesAsync(file, package);
+                if (disposed)
+                {
+                    await file.DeleteAsync();
+                    return;
+                }
+
+                var local = new TdApi.InputFileLocal(file.Path);
+                var content = new TdApi.InputMessageDocument
+                {
+                    Document = new TdApi.InputDocument
+                    {
+                        Document = local,
+                        DisableContentTypeDetection = false
+                    }
+                };
+
+                show("Sending room map to Telegram...");
+                sendingMedia = true;
+                requestStarted = true;
+                var message = (TdApi.Message)await client.SendAsync(new TdApi.SendMessage
+                {
+                    ChatId = chatId,
+                    InputMessageContent = content
+                });
+                if (disposed) return;
+                if (message.SendingState == null) await file.DeleteAsync();
+                else uploads[Tuple.Create(message.ChatId, message.Id)] = file;
+                AddMessage(message, false);
+                ShowConversation();
+            }
+            catch (Exception ex)
+            {
+                if (!requestStarted || ex is TdLibException)
+                    await file.DeleteAsync();
+                throw;
+            }
+            finally
+            {
+                sendingMedia = false;
+            }
+        }
+
         private async Task SendVoiceNoteAsync(byte[] audio, int durationSeconds)
         {
             var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(
@@ -587,7 +668,7 @@ namespace HololensHermes.Services
                 if (mode == Mode.Viewing)
                 {
                     actions |= ConversationGestureAction.Pair | ConversationGestureAction.Photo |
-                        ConversationGestureAction.ContinuousVoice;
+                        ConversationGestureAction.ContinuousVoice | ConversationGestureAction.RoomMap;
                     actions |= IsVoiceRecording()
                         ? ConversationGestureAction.Stop
                         : ConversationGestureAction.Voice;
@@ -610,6 +691,7 @@ namespace HololensHermes.Services
             else if (action == ConversationGestureAction.Voice) KeyDown(ConversationKey.Voice);
             else if (action == ConversationGestureAction.Stop) KeyDown(ConversationKey.Stop);
             else if (action == ConversationGestureAction.ContinuousVoice) KeyDown(ConversationKey.ContinuousVoice);
+            else if (action == ConversationGestureAction.RoomMap) KeyDown(ConversationKey.RoomMap);
             else if (action == ConversationGestureAction.Image) KeyDown(ConversationKey.ToggleImage);
             else if (action == ConversationGestureAction.Cancel) KeyDown(ConversationKey.Escape);
         }
