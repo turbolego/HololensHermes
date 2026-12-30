@@ -59,13 +59,13 @@ namespace HololensHermes.Services
                     var mesh = await pair.Value.TryComputeLatestMeshAsync(2000.0, new SpatialSurfaceMeshOptions());
                     if (mesh == null) continue;
 
-                    Matrix4x4 transform;
-                    if (!mesh.CoordinateSystem.TryGetTransformTo(coordinateSystem, out transform)) continue;
+                    Matrix4x4? transform = mesh.CoordinateSystem.TryGetTransformTo(coordinateSystem);
+                    if (transform == null) continue;
 
                     var positions = SpatialMeshBufferReader.ReadPositions(mesh.VertexPositions, mesh.VertexPositionScale);
                     var normals = SpatialMeshBufferReader.ReadNormals(mesh.VertexNormals);
                     var indices = SpatialMeshBufferReader.ReadIndices(mesh.TriangleIndices);
-                    accumulator.AddSurface(positions, normals, indices, transform);
+                    accumulator.AddSurface(positions, normals, indices, transform.Value);
                     processed++;
                 }
                 catch (Exception ex) when (ex is InvalidOperationException || ex is NotSupportedException ||
