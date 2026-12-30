@@ -103,6 +103,10 @@
     <Compile Include="Content\HologramModelRenderer.cs" />
     <Compile Include="Models\FloorPlan.cs" />
     <Compile Include="Models\HologramPackage.cs" />
+    <Compile Include="Models\HeadPose.cs" />
+    <Compile Include="Models\ModelInstance.cs" />
+    <Compile Include="Models\PlacementRequest.cs" />
+    <Compile Include="Models\PlacementResult.cs" />
     <Compile Include="Navigation\AccessibleGuidance.cs" />
     <Compile Include="Navigation\IndoorNavigation.cs" />
     <Compile Include="Services\CompassService.cs" />
@@ -142,6 +146,9 @@
     <Compile Include="Services\RoomMeshDecimator.cs" />
     <Compile Include="Services\SpatialMeshBufferDecoder.cs" />
     <Compile Include="Services\HologramSenderPolicy.cs" />
+    <Compile Include="Services\ModelManipulator.cs" />
+    <Compile Include="Services\PlacementResolver.cs" />
+    <Compile Include="Services\RoomMapStore.cs" />
     <Compile Include="Services\CalibrationService.cs" />
     <Compile Include="Services\SpatialMappingService.cs" />
     <Compile Include="Services\RoomMapCaptureService.cs" />
