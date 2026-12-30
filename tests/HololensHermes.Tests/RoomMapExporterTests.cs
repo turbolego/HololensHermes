@@ -57,6 +57,10 @@ namespace HololensHermes.Tests
             Assert.Equal(0.5f, package.RecommendedScale);
             Assert.Equal(20f, package.BoundsMeters.X, 4);
             Assert.Equal(10f, package.BoundsMeters.Y, 4);
+
+            var manifest = ReadManifest(result.PackageBytes);
+            Assert.Equal(20f, (float)manifest["roomMap"]?["boundsMeters"]?[0], 4);
+            Assert.Equal(0.5f, (float)manifest["roomMap"]?["recommendedScale"], 4);
         }
 
         [Fact]
