@@ -23,11 +23,20 @@ namespace HololensHermes.Content
             public Buffer IndexBuffer;
         }
 
+        private sealed class CoverageInstance
+        {
+            public Buffer VertexBuffer;
+            public Buffer IndexBuffer;
+            public int IndexCount;
+        }
+
         private readonly DeviceResources deviceResources;
         private readonly RoomMapStore roomMapStore;
         private readonly List<RenderInstance> instances = new List<RenderInstance>();
         private readonly Dictionary<Models.ModelInstance, RenderInstance> renderByModel =
             new Dictionary<Models.ModelInstance, RenderInstance>();
+        private HologramPackage coveragePackage;
+        private readonly List<CoverageInstance> coverageInstances = new List<CoverageInstance>();
         private readonly ModelManipulator manipulator = new ModelManipulator();
 
         private VertexShader vertexShader;
@@ -90,6 +99,7 @@ namespace HololensHermes.Content
                     }
                     UploadModel(instance);
                 }
+                UploadCoverage();
             }
             catch
             {
@@ -197,9 +207,28 @@ namespace HololensHermes.Content
             return true;
         }
 
+        public bool ToggleCoverage()
+        {
+            var roomMap = roomMapStore != null ? roomMapStore.Package : null;
+            if (roomMap == null) return false;
+            if (coveragePackage != null)
+            {
+                ReleaseCoverage();
+                coveragePackage = null;
+                return true;
+            }
+
+            coveragePackage = RoomMapCoverageHologram.Create(roomMap);
+            if (coveragePackage == null) return false;
+            UploadCoverage();
+            return coveragePackage != null;
+        }
+
         public void Clear()
         {
             manipulator.Clear();
+            ReleaseCoverage();
+            coveragePackage = null;
             foreach (var instance in instances) ReleaseModel(instance);
             instances.Clear();
             renderByModel.Clear();
@@ -207,7 +236,8 @@ namespace HololensHermes.Content
 
         public void Render(bool isStereo)
         {
-            if (!loaded || manipulator.Models.Count == 0) return;
+            if (!loaded) return;
+            if (coveragePackage == null && manipulator.Models.Count == 0) return;
             var context = deviceResources.D3DDeviceContext;
             if (context == null) return;
 
@@ -218,6 +248,20 @@ namespace HololensHermes.Content
             if (!usingVprtShaders) context.GeometryShader.Set(geometryShader);
             else context.GeometryShader.Set((GeometryShader)null);
             context.PixelShader.Set(pixelShader);
+
+            if (coveragePackage != null)
+            {
+                foreach (var instance in coverageInstances)
+                {
+                    if (instance.VertexBuffer == null || instance.IndexBuffer == null) continue;
+                    var identity = new ModelConstantBuffer { model = Matrix4x4.Transpose(Matrix4x4.Identity) };
+                    context.UpdateSubresource(ref identity, modelConstantBuffer);
+                    context.InputAssembler.SetVertexBuffers(0,
+                        new VertexBufferBinding(instance.VertexBuffer, SharpDX.Utilities.SizeOf<VertexPositionColor>(), 0));
+                    context.InputAssembler.SetIndexBuffer(instance.IndexBuffer, Format.R16_UInt, 0);
+                    context.DrawIndexedInstanced(instance.IndexCount, isStereo ? 2 : 1, 0, 0, 0);
+                }
+            }
 
             foreach (var model in manipulator.Models)
             {
@@ -241,6 +285,44 @@ namespace HololensHermes.Content
 
         private static HeadPose ToHeadPose(SpatialPointerPose pose) =>
             new HeadPose(pose.Head.Position, pose.Head.ForwardDirection);
+
+        private void UploadCoverage()
+        {
+            if (!loaded || coveragePackage == null) return;
+            ReleaseCoverage();
+            var device = deviceResources.D3DDevice;
+            if (device == null) return;
+
+            var package = coveragePackage;
+            var vertices = new VertexPositionColor[package.Positions.Length];
+            var light = Vector3.Normalize(new Vector3(0.5f, 1f, 0.3f));
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                var materialColor = package.Colors[i];
+                var normal = package.Normals[i];
+                var brightness = 0.35f + 0.65f * Math.Max(0f, Vector3.Dot(normal, light));
+                var color = Vector3.Max(Vector3.Zero, Vector3.Min(Vector3.One, materialColor * brightness));
+                vertices[i] = new VertexPositionColor(package.Positions[i], color);
+            }
+
+            var instance = new CoverageInstance
+            {
+                VertexBuffer = Buffer.Create(device, BindFlags.VertexBuffer, vertices),
+                IndexBuffer = Buffer.Create(device, BindFlags.IndexBuffer, package.Indices),
+                IndexCount = package.Indices.Length
+            };
+            coverageInstances.Add(instance);
+        }
+
+        private void ReleaseCoverage()
+        {
+            foreach (var instance in coverageInstances)
+            {
+                if (instance.VertexBuffer != null) instance.VertexBuffer.Dispose();
+                if (instance.IndexBuffer != null) instance.IndexBuffer.Dispose();
+            }
+            coverageInstances.Clear();
+        }
 
         private void UploadModel(RenderInstance instance)
         {
@@ -284,6 +366,7 @@ namespace HololensHermes.Content
         public void ReleaseDeviceDependentResources()
         {
             loaded = false;
+            ReleaseCoverage();
             foreach (var instance in instances) ReleaseModel(instance);
             if (vertexShader != null) { vertexShader.Dispose(); vertexShader = null; }
             if (geometryShader != null) { geometryShader.Dispose(); geometryShader = null; }

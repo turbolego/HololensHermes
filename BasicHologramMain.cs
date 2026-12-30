@@ -179,7 +179,8 @@ namespace HololensHermes
                     AppLogger.Info("InputPanel", "Native form mode=" + (request == null ? "none" : request.Mode));
                     pendingTextEntryPanelUpdates.Enqueue(() => textEntryPanel.Show(request));
                 },
-                () => !conversationSpeechService.IsSpeaking);
+                () => !conversationSpeechService.IsSpeaking,
+                () => hologramModelRenderer?.ToggleCoverage() == true);
 #else
             conversationController = new ConversationController(ShowConversationText, new MediaCaptureService(),
                 (address, token) => new TelegramService(address, token), conversationSpeechService.SpeakAsync,
@@ -625,6 +626,7 @@ namespace HololensHermes
                 case Windows.System.VirtualKey.F7: conversationController?.KeyDown(ConversationKey.RemoveHologram); break;
                 case Windows.System.VirtualKey.F8: conversationController?.KeyDown(ConversationKey.ContinuousVoice); break;
                 case Windows.System.VirtualKey.F9: conversationController?.KeyDown(ConversationKey.Stop); break;
+                case Windows.System.VirtualKey.F10: conversationController?.KeyDown(ConversationKey.Coverage); break;
             }
         }
 

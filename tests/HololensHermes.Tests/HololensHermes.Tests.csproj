@@ -53,6 +53,8 @@
     <Compile Include="../../Services/PlacementResolver.cs" Link="Services/PlacementResolver.cs" />
     <Compile Include="../../Services/ModelManipulator.cs" Link="Services/ModelManipulator.cs" />
     <Compile Include="../../Services/RoomMapStore.cs" Link="Services/RoomMapStore.cs" />
+    <Compile Include="../../Services/RoomMapCoverage.cs" Link="Services/RoomMapCoverage.cs" />
+    <Compile Include="../../Services/RoomMapCoverageHologram.cs" Link="Services/RoomMapCoverageHologram.cs" />
     <Compile Include="../../Services/LocalizationService.cs" Link="Services/LocalizationService.cs" />
     <Compile Include="../../Relay/TurnBridge.cs" Link="Relay/TurnBridge.cs" />
     <Compile Include="../../Tools/HologramPackageTool/CubePackageGenerator.cs" Link="Tools/CubePackageGenerator.cs" />

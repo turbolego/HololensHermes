@@ -92,6 +92,7 @@ namespace HololensHermes.Services
         private readonly Action<TextEntryRequest> editingChanged;
         private readonly TextEntrySession textEntrySession = new TextEntrySession();
         private readonly Func<bool> isSpeechIdle;
+        private readonly Func<bool> showCoverage;
         private readonly RoomMapCaptureService _roomMapCapture;
         private readonly RoomMapStore _roomMapStore;
         private bool _roomMapUpdating;
@@ -105,7 +106,8 @@ namespace HololensHermes.Services
             RoomMapCaptureService roomMapCapture,
             RoomMapStore roomMapStore,
             Action<TextEntryRequest> editingChanged = null,
-            Func<bool> isSpeechIdle = null)
+            Func<bool> isSpeechIdle = null,
+            Func<bool> showCoverage = null)
         {
             this.show = show ?? throw new ArgumentNullException("show");
             this.showConversation = showConversation ?? throw new ArgumentNullException("showConversation");
@@ -118,6 +120,7 @@ namespace HololensHermes.Services
             this._roomMapCapture = roomMapCapture ?? throw new ArgumentNullException(nameof(roomMapCapture));
             this._roomMapStore = roomMapStore ?? throw new ArgumentNullException(nameof(roomMapStore));
             this.isSpeechIdle = isSpeechIdle ?? (() => true);
+            this.showCoverage = showCoverage;
             this.editingChanged = editingChanged;
             voicePlayer.MediaEnded += (s, e) => voicePlaybackActive = false;
             voicePlayer.MediaFailed += (s, e) => voicePlaybackActive = false;
@@ -252,6 +255,8 @@ namespace HololensHermes.Services
                 ToggleContinuousVoiceMode();
             else if (key == ConversationKey.RoomMap && mode == Mode.Viewing)
                 _ = UpdateRoomMapAsync();
+            else if (key == ConversationKey.Coverage && mode == Mode.Viewing)
+                ShowCoverageHologram();
             else if (key == ConversationKey.Pair && mode == Mode.Viewing)
                 StartOperation(RefreshChatsAsync, Mode.Chats);
             else if (key == ConversationKey.RemoveHologram && mode == Mode.Viewing)
@@ -514,19 +519,23 @@ namespace HololensHermes.Services
             bool packageSent = false;
             try
             {
-                var result = await _roomMapCapture.CaptureAsync(roomMapToken);
+                var result = await _roomMapCapture.CaptureAsync(roomMapToken, coverage =>
+                    show($"Room map: {coverage.Percent:0}% covered ({coverage.CoveredCorners}/8 corners) — keep still."));
                 roomMapToken.ThrowIfCancellationRequested();
                 var roomMapPackage = HologramPackageReader.Read(result.PackageBytes);
                 _roomMapStore.TrySetPackage(roomMapPackage);
                 var completeness = roomMapPackage.IsComplete ? "complete" : "partial";
                 var bounds = result.BoundsMeters;
-                show($"Room map ready ({completeness}): {result.TriangleCount} triangles, {result.SurfaceCount} surfaces, {bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}. Sending to Telegram...");
+                show($"Room map ready ({completeness}, {roomMapPackage.CoveragePercent:0}% covered): {result.TriangleCount} triangles, " +
+                    $"{result.SurfaceCount} surfaces, {bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, " +
+                    $"scale {result.Scale:0.00}. Sending to Telegram...");
                 await SendRoomMapPackageAsync(result.PackageBytes, result.AssetId, roomMapToken);
                 packageSent = true;
                 await SendRoomMapNoticeAsync(
                     $"Room map sent: {result.AssetId} — {result.TriangleCount} triangles, " +
                     $"{result.SurfaceCount} surfaces, " +
-                    $"{bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}. ZIP is in this chat.",
+                    $"{bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}, " +
+                    $"{roomMapPackage.CoveragePercent:0}% covered. ZIP is in this chat.",
                     roomMapToken);
                 show("Room map sent.");
                 ShowConversation();
@@ -551,6 +560,22 @@ namespace HololensHermes.Services
                 _roomMapUpdating = false;
                 if (!disposed) SetMode(Mode.Viewing);
             }
+        }
+
+        private void ShowCoverageHologram()
+        {
+            var roomMap = _roomMapStore?.Package;
+            if (roomMap == null)
+            {
+                show("No room map yet. Capture one first, then show coverage.");
+                return;
+            }
+            if (showCoverage == null || !showCoverage())
+            {
+                show("The coverage hologram is unavailable.");
+                return;
+            }
+            show($"Coverage hologram: {roomMap.CoveragePercent:0}% covered ({roomMap.CoveredCorners}/8 corners).");
         }
 
         private async Task SendRoomMapPackageAsync(byte[] package, string assetId, CancellationToken token)
@@ -748,6 +773,8 @@ namespace HololensHermes.Services
                     actions |= ConversationGestureAction.Stop | ConversationGestureAction.Cancel;
                 else if (captureCancellation != null || _roomMapCancellation != null)
                     actions |= ConversationGestureAction.Cancel;
+                if (_roomMapStore != null && _roomMapStore.HasPackage)
+                    actions |= ConversationGestureAction.Coverage;
                 return actions;
             }
         }
@@ -762,6 +789,7 @@ namespace HololensHermes.Services
             else if (action == ConversationGestureAction.Stop) KeyDown(ConversationKey.Stop);
             else if (action == ConversationGestureAction.ContinuousVoice) KeyDown(ConversationKey.ContinuousVoice);
             else if (action == ConversationGestureAction.RoomMap) KeyDown(ConversationKey.RoomMap);
+            else if (action == ConversationGestureAction.Coverage) KeyDown(ConversationKey.Coverage);
             else if (action == ConversationGestureAction.Image) KeyDown(ConversationKey.ToggleImage);
             else if (action == ConversationGestureAction.Cancel) KeyDown(ConversationKey.Escape);
         }

@@ -21,7 +21,9 @@ namespace HololensHermes.Services
 
         private readonly SpatialSurfaceObserver _observer = new SpatialSurfaceObserver();
 
-        public async Task<RoomMapExportResult> CaptureAsync(CancellationToken cancellationToken = default)
+        public async Task<RoomMapExportResult> CaptureAsync(
+            CancellationToken cancellationToken = default,
+            Action<RoomMapCoverage> progress = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -70,6 +72,11 @@ namespace HololensHermes.Services
                     var indices = SpatialMeshBufferReader.ReadIndices(mesh.TriangleIndices);
                     accumulator.AddSurface(positions, normals, indices, transform.Value);
                     processed++;
+
+                    if (progress != null && (processed == 1 || processed % 4 == 0))
+                    {
+                        progress(RoomMapCoverage.Estimate(accumulator.Build()));
+                    }
                 }
                 catch (Exception ex) when (ex is InvalidOperationException || ex is NotSupportedException ||
                                            ex is AggregateException || ex is ArgumentNullException)

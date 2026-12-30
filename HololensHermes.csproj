@@ -152,6 +152,8 @@
     <Compile Include="Services\CalibrationService.cs" />
     <Compile Include="Services\SpatialMappingService.cs" />
     <Compile Include="Services\RoomMapCaptureService.cs" />
+    <Compile Include="Services\RoomMapCoverage.cs" />
+    <Compile Include="Services\RoomMapCoverageHologram.cs" />
     <Compile Include="Services\SpatialMeshBufferReader.cs" />
     <Compile Include="Services\AnchorStoreService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />

@@ -41,6 +41,8 @@ namespace HololensHermes.Services
         public int VertexCount { get; set; }
         public int TriangleCount { get; set; }
         public int SurfaceCount { get; set; }
+        public int CoverageMask { get; set; }
+        public float CoveragePercent { get; set; }
         public float Scale { get; set; }
         public string Sha256 { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
@@ -144,6 +146,7 @@ namespace HololensHermes.Services
             if (scale < MinScale)
                 throw new RoomMapExportException("The room is too large for one package; split it or send a simplified map.");
 
+            var coverage = RoomMapCoverage.Estimate(geometry);
             var source = RoomMeshDecimator.Decimate(geometry, MaxVertices, MaxIndices);
             var remapped = Remap(source.Positions, source.Normals, source.Indices);
             int outputVertexCount = remapped.Positions.Length / 3;
@@ -166,6 +169,8 @@ namespace HololensHermes.Services
                 VertexCount = outputVertexCount,
                 TriangleCount = outputIndexCount / 3,
                 SurfaceCount = geometry.SurfaceCount,
+                CoverageMask = coverage.Mask,
+                CoveragePercent = coverage.Percent,
                 Scale = scale,
                 CreatedAt = createdAt.Value
             };
@@ -513,6 +518,9 @@ namespace HololensHermes.Services
                     ["vertexCount"] = result.VertexCount,
                     ["triangleCount"] = result.TriangleCount,
                     ["surfaceCount"] = result.SurfaceCount,
+                    ["coverageMask"] = result.CoverageMask,
+                    ["coveragePercent"] = result.CoveragePercent,
+                    ["cornerCount"] = RoomMapCoverage.CornerCount,
                     ["recommendedScale"] = result.Scale,
                     ["coordinateFrame"] = "stationary",
                     ["source"] = "hololens-spatial-mapping",
