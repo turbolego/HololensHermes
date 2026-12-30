@@ -1,6 +1,9 @@
 using System;
+using System.IO;
+using System.IO.Compression;
 using System.Numerics;
 using HololensHermes.Services;
+using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace HololensHermes.Tests
@@ -117,12 +120,21 @@ namespace HololensHermes.Tests
 
             Assert.Equal(3, result.VertexCount);
             Assert.Equal(1, result.TriangleCount);
+            Assert.Equal(1, result.SurfaceCount);
             Assert.Equal(1f, result.Scale);
             Assert.True(Vector3.Distance(result.BoundsMeters, new Vector3(2f, 0f, 1f)) < 1e-5f);
 
             var package = HologramPackageReader.Read(result.PackageBytes);
             Assert.Equal(3, package.Positions.Length);
             Assert.Equal(3, package.Indices.Length);
+
+            using (var archive = new ZipArchive(new MemoryStream(result.PackageBytes), ZipArchiveMode.Read))
+            using (var entry = archive.GetEntry("manifest.json").Open())
+            using (var reader = new StreamReader(entry))
+            {
+                var manifest = JObject.Parse(reader.ReadToEnd());
+                Assert.Equal(1, (int)manifest["roomMap"]?["surfaceCount"]);
+            }
         }
 
         private static readonly DateTimeOffset FixedTime = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);

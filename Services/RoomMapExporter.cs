@@ -26,6 +26,7 @@ namespace HololensHermes.Services
         public float[] Positions { get; }
         public float[] Normals { get; }
         public uint[] Indices { get; }
+        public int SurfaceCount { get; set; }
     }
 
     /// <summary>The generated hologram-compatible package and its summary metadata.</summary>
@@ -37,6 +38,7 @@ namespace HololensHermes.Services
         public Vector3 BoundsMeters { get; set; }
         public int VertexCount { get; set; }
         public int TriangleCount { get; set; }
+        public int SurfaceCount { get; set; }
         public float Scale { get; set; }
         public string Sha256 { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
@@ -129,6 +131,7 @@ namespace HololensHermes.Services
                 BoundsMeters = bounds,
                 VertexCount = outputVertexCount,
                 TriangleCount = outputIndexCount / 3,
+                SurfaceCount = geometry.SurfaceCount,
                 Scale = scale,
                 CreatedAt = createdAt.Value
             };
@@ -489,6 +492,7 @@ namespace HololensHermes.Services
                     },
                     ["vertexCount"] = result.VertexCount,
                     ["triangleCount"] = result.TriangleCount,
+                    ["surfaceCount"] = result.SurfaceCount,
                     ["recommendedScale"] = result.Scale,
                     ["coordinateFrame"] = "stationary",
                     ["source"] = "hololens-spatial-mapping",

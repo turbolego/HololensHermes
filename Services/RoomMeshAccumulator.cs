@@ -88,7 +88,9 @@ namespace HololensHermes.Services
         {
             if (IsEmpty)
                 throw new InvalidOperationException("The room map has no surfaces.");
-            return new RoomMapGeometry(_positions.ToArray(), _normals.ToArray(), _indices.ToArray());
+            var geometry = new RoomMapGeometry(_positions.ToArray(), _normals.ToArray(), _indices.ToArray());
+            geometry.SurfaceCount = SurfaceCount;
+            return geometry;
         }
 
         private void UpdateBounds(float[] positions, Matrix4x4 transform)
