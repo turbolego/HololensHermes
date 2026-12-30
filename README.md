@@ -474,7 +474,16 @@ compatibility, Store readiness, or Telegram terms compliance.
 ```
 
 Check `AppPackages` for the generated package and dependencies; packaging
-formats and output paths vary with the installed Windows SDK.
+formats and output paths vary with the installed Windows SDK. The CI package
+workflows place the public signing `.cer` next to the `.msix` so the artifact
+is sideload-ready. For a local build, export the certificate's public half and
+copy it next to the package:
+
+```powershell
+Export-Certificate -Cert (Get-PfxCertificate .\HololensHermes_TemporaryKey.pfx) `
+    -FilePath HololensHermes_TemporaryKey.cer -Type CERT
+Copy-Item HololensHermes_TemporaryKey.cer "AppPackages\...\"
+```
 
 ---
 
@@ -513,6 +522,30 @@ has not yet been verified on a HoloLens. The legacy `deploy.ps1` targets older
 package dependency versions and may uninstall the existing app; it has not been
 validated for the TDLib build.
 
+### 4. Sideload a CI build (Store not required)
+
+The `UWP Package` and `Store Submission` artifacts include the temporary public
+signing certificate next to the package. Keep the `.msix` and
+`HololensHermes_TemporaryKey.cer` in the same folder, then run the included
+installer:
+
+```powershell
+# In the extracted artifact folder
+powershell -ExecutionPolicy Bypass -File .\Add-AppDevPackage.ps1
+```
+
+The script installs the certificate and the package; accept the certificate
+warning when prompted. Alternatively, import the `.cer` into
+**Trusted Root Certification Authorities** and **Trusted Publishers**, then:
+
+```powershell
+Add-AppxPackage -Path .\HololensHermes_<version>_x86.msix
+```
+
+The `.appxupload`/`.appx` files are for Store/other tooling; the `.msix` is the
+sideload package. The certificate is temporary and unique to each CI build, so
+use the `.cer` from the same artifact as the `.msix`.
+
 ---
 
 ## CI / CD
@@ -524,13 +557,13 @@ runs on `ubuntu-latest`).
 |----------|---------|--------|----------|
 | `dotnet.yml` | Push / PR to `main` | windows-2022 | Compile check (Debug + Release) |
 | `tests.yml` | Push / PR to `main` | ubuntu-latest | net8 test run (`dotnet test tests/HololensHermes.Tests`) |
-| `dotnet-desktop.yml` | Push to `main` | windows-2022 | Signed `.appxupload` artifact |
-| `store-submission.yml` | Manual dispatch | windows-2022 | `.appxupload` + WACK + optional Store publish |
+| `dotnet-desktop.yml` | Push to `main` | windows-2022 | Signed Release `.msix`/`.appxupload` + sideload `.cer` artifact |
+| `store-submission.yml` | Manual dispatch | windows-2022 | `.appxupload`/`.msix` + sideload `.cer`, WACK, optional Store publish |
 
 - **`dotnet.yml`** — builds Debug and Release with signing disabled; catches build regressions.
 - **`tests.yml`** — runs the net8 cross-platform tests (navigation, relay, log formatting) on Linux.
-- **`dotnet-desktop.yml`** — generates a fresh self-signed cert per run, builds a full signed Release `.appxupload` via the `Publish` target with `UapAppxPackageBuildMode=StoreUpload`, uploads it as an artifact, then removes the cert.
-- **`store-submission.yml`** — manually dispatched; the same build plus WACK validation and submission to Partner Center via `microsoft-store-apppublisher` (requires `AZURE_AD_TENANT_ID`, `AZURE_AD_CLIENT_ID`, `AZURE_AD_CLIENT_SECRET`, `SELLER_ID` secrets).
+- **`dotnet-desktop.yml`** — generates a fresh self-signed cert per run, builds a full signed Release package via the `Publish` target with `UapAppxPackageBuildMode=StoreUpload`, uploads the package plus its public `.cer` as one sideload-ready artifact, then removes only the private-key `.pfx`.
+- **`store-submission.yml`** — manually dispatched; the same build plus WACK validation and submission to Partner Center via `microsoft-store-apppublisher` (requires `AZURE_AD_TENANT_ID`, `AZURE_AD_CLIENT_ID`, `AZURE_AD_CLIENT_SECRET`, `SELLER_ID` secrets). Its `package-only`/`release-only` runs include the `.cer` in the artifact/release so the package can be sideloaded.
 
 ---
 

@@ -150,6 +150,9 @@ jobs:
           Export-PfxCertificate -Cert $cert `
             -FilePath "${{ github.workspace }}\HololensHermes_TemporaryKey.pfx" `
             -Password $pwd
+          Export-Certificate -Cert $cert `
+            -FilePath "${{ github.workspace }}\HololensHermes_TemporaryKey.cer" `
+            -Type CERT
 
       # ── Auto-increment package version (release/submit runs only) ────
       # Microsoft Store requires the 4th segment (revision) to be 0.
@@ -197,9 +200,29 @@ jobs:
           /p:PackageCertificatePassword=ci
           /p:PackageCertificateThumbprint=""
 
+      # Put the public signing certificate next to the package so the
+      # artifact/release is sideload-ready. The private key .pfx is removed.
+      - name: Prepare sideload package
+        shell: powershell
+        run: |
+          $cer = Get-ChildItem -Path "${{ github.workspace }}" -Filter "HololensHermes_TemporaryKey.cer" -File | Select-Object -First 1
+          if (-not $cer) { throw "Signing certificate .cer was not created." }
+          $packages = Get-ChildItem -Path "${{ github.workspace }}\AppPackages" -Recurse -File |
+            Where-Object { $_.Name -like "HololensHermes_*" -and ($_.Extension -in ".msix", ".appx", ".appxupload") }
+          if (-not $packages) { throw "No HololensHermes package found in AppPackages/." }
+          foreach ($pkg in $packages) {
+            Copy-Item -Path $cer.FullName -Destination $pkg.DirectoryName -Force
+            Write-Host "Added $($cer.Name) next to $($pkg.Name)"
+          }
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($cer.FullName)
+          Write-Host "Sideload certificate thumbprint: $($cert.Thumbprint)"
+          Write-Host "Sideload package count: $($packages.Count)"
+
       - name: Remove build certificate
         if: always()
-        run: Remove-Item -Path "${{ github.workspace }}\HololensHermes_TemporaryKey.pfx" -ErrorAction SilentlyContinue
+        run: |
+          Remove-Item -Path "${{ github.workspace }}\HololensHermes_TemporaryKey.pfx" -ErrorAction SilentlyContinue
+          Write-Host "Kept HololensHermes_TemporaryKey.cer for sideloading."
 
       # ── Run Windows App Certification Kit ────────────────────────────
       - name: Run Windows App Certification Kit
@@ -249,6 +272,8 @@ jobs:
             AppPackages/**/Dependencies/**
             AppPackages/**/Install.ps1
             AppPackages/**/Add-AppDevPackage.ps1
+            AppPackages/**/*.cer
+            HololensHermes_TemporaryKey.cer
           if-no-files-found: warn
 
       # ── Store submission (only on explicit 'submit') ─────────────────
@@ -337,7 +362,13 @@ jobs:
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
           if (-not $pkg) { throw "No sideloadable .msix found in AppPackages/." }
+          $cer = Get-ChildItem -Path "${{ github.workspace }}" -Filter "HololensHermes_TemporaryKey.cer" -File | Select-Object -First 1
+          if (-not $cer) {
+            $cer = Get-ChildItem -Path "${{ github.workspace }}\AppPackages" -Recurse -Filter "HololensHermes_TemporaryKey.cer" | Select-Object -First 1
+          }
+          if (-not $cer) { throw "Sideload certificate .cer not found." }
           $downloadUrl = "https://github.com/${{ github.repository }}/releases/download/$tag/$($pkg.Name)"
+          $cerDownloadUrl = "https://github.com/${{ github.repository }}/releases/download/$tag/$($cer.Name)"
           $firstLine = if ($env:ACTION -eq 'submit') {
             "Store submission of version $env:NEXT_VERSION."
           } else {
@@ -346,7 +377,10 @@ jobs:
           $releaseNotes = @(
             $firstLine,
             "",
-            "Direct sideload download: [$($pkg.Name)]($downloadUrl)"
+            "Direct sideload download: [$($pkg.Name)]($downloadUrl)",
+            "Signing certificate: [$($cer.Name)]($cerDownloadUrl)",
+            "",
+            "Sideload: keep the .msix and .cer together, then run Add-AppDevPackage.ps1 (or install the certificate and add the .msix)."
           ) -join "`n"
           Write-Host "Creating release $tag with package: $($pkg.Name)"
           $bumpSha = git rev-parse HEAD
@@ -354,5 +388,6 @@ jobs:
             --title "HololensHermes $tag" `
             --notes $releaseNotes `
             --target $bumpSha `
-            "$($pkg.FullName)"
+            "$($pkg.FullName)" `
+            "$($cer.FullName)"
           Write-Host "Release $tag created: https://github.com/turbolego/HololensHermes/releases/tag/$tag"
