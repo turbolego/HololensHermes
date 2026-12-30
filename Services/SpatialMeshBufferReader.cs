@@ -39,6 +39,17 @@ namespace HololensHermes.Services
                     result[r + 2] = z / 32768f * scale.Z;
                 }
             }
+            else if (stride == 12 && format.IndexOf("R32G32B32_SNORM", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    int o = i * stride;
+                    int r = i * 3;
+                    result[r] = BitConverter.ToInt32(data, o) / 2147483648f * scale.X;
+                    result[r + 1] = BitConverter.ToInt32(data, o + 4) / 2147483648f * scale.Y;
+                    result[r + 2] = BitConverter.ToInt32(data, o + 8) / 2147483648f * scale.Z;
+                }
+            }
             else if (stride == 12 && format.IndexOf("R32G32B32", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 for (int i = 0; i < count; i++)
@@ -80,6 +91,22 @@ namespace HololensHermes.Services
                         (sbyte)data[o] / 128f,
                         (sbyte)data[o + 1] / 128f,
                         (sbyte)data[o + 2] / 128f);
+                    if (normal.LengthSquared() > 0f) normal = Vector3.Normalize(normal);
+                    result[r] = normal.X;
+                    result[r + 1] = normal.Y;
+                    result[r + 2] = normal.Z;
+                }
+            }
+            else if (stride == 12 && format.IndexOf("R32G32B32_SNORM", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    int o = i * stride;
+                    int r = i * 3;
+                    var normal = new Vector3(
+                        BitConverter.ToInt32(data, o) / 2147483648f,
+                        BitConverter.ToInt32(data, o + 4) / 2147483648f,
+                        BitConverter.ToInt32(data, o + 8) / 2147483648f);
                     if (normal.LengthSquared() > 0f) normal = Vector3.Normalize(normal);
                     result[r] = normal.X;
                     result[r + 1] = normal.Y;

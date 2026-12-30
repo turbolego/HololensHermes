@@ -502,7 +502,8 @@ namespace HololensHermes.Services
             try
             {
                 var result = await _roomMapCapture.CaptureAsync();
-                show($"Room map ready: {result.TriangleCount} triangles. Sending to Telegram...");
+                var bounds = result.BoundsMeters;
+                show($"Room map ready: {result.TriangleCount} triangles, {bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}. Sending to Telegram...");
                 await SendRoomMapPackageAsync(result.PackageBytes, result.AssetId);
                 show("Room map sent.");
                 ShowConversation();

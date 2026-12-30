@@ -56,7 +56,9 @@ namespace HololensHermes.Services
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    var mesh = await pair.Value.TryComputeLatestMeshAsync(2000.0, new SpatialSurfaceMeshOptions());
+                    var mesh = await pair.Value.TryComputeLatestMeshAsync(
+                        2000.0,
+                        new SpatialSurfaceMeshOptions { IncludeVertexNormals = true });
                     if (mesh == null) continue;
 
                     Matrix4x4? transform = mesh.CoordinateSystem.TryGetTransformTo(coordinateSystem);
