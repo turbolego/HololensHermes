@@ -83,9 +83,12 @@ namespace HololensHermes.Services
             if (accumulator.IsEmpty)
                 throw new InvalidOperationException("The spatial map contains no triangles. Try capturing again after looking around.");
 
-            return RoomMapExporter.Export(
-                accumulator.Build(),
-                "Room map " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm"));
+            var geometry = accumulator.Build();
+            var name = "Room map " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm");
+
+            // Clustering, deduplication, ZIP compression, and strict package
+            // validation are CPU-heavy; keep them off the rendering/UI thread.
+            return await Task.Run(() => RoomMapExporter.Export(geometry, name));
         }
     }
 }

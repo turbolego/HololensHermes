@@ -60,7 +60,7 @@ The app is an **incomplete prototype**, not yet a usable Hermes chat client.
 | Direct Telegram client (TDLib, API ID/hash, phone+code, optional QR) | Implemented; **not** yet verified with a real account or on HoloLens |
 | Chat selection, text, photos, voice notes, speech | Experimental; hardware- and account-pending |
 | Incoming hologram ZIP → GLB 2.0 triangle mesh rendering | Implemented slice (not a full glTF renderer or spatial-placement workflow) |
-| Spatial room-map capture → validated package → Telegram document | Implemented in code and CI (319 tests, Debug/Release builds); on-device headset verification pending |
+| Spatial room-map capture → validated package → Telegram document | Implemented in code and CI (321 tests, Debug/Release builds); on-device headset verification pending |
 | Legacy relay client | Explicit legacy build only; not production-ready |
 | Cross-platform navigation/conversation tests (fake adapters) | Passing on Linux/net8 |
 

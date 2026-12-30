@@ -193,9 +193,9 @@ namespace HololensHermes.Services
                 int b = GetOrAdd(vertices, buckets, positions, normals, indices[i + 1]);
                 int c = GetOrAdd(vertices, buckets, positions, normals, indices[i + 2]);
 
-                var p0 = new Vector3(positions[a * 3], positions[a * 3 + 1], positions[a * 3 + 2]);
-                var p1 = new Vector3(positions[b * 3], positions[b * 3 + 1], positions[b * 3 + 2]);
-                var p2 = new Vector3(positions[c * 3], positions[c * 3 + 1], positions[c * 3 + 2]);
+                var p0 = new Vector3(vertices[a].X, vertices[a].Y, vertices[a].Z);
+                var p1 = new Vector3(vertices[b].X, vertices[b].Y, vertices[b].Z);
+                var p2 = new Vector3(vertices[c].X, vertices[c].Y, vertices[c].Z);
                 var cross = Vector3.Cross(p1 - p0, p2 - p0);
                 if (cross.LengthSquared() < DegenerateCrossSquared) continue;
 

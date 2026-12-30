@@ -90,6 +90,36 @@ namespace HololensHermes.Tests
         }
 
         [Fact]
+        public void Export_KeepsTriangleWhenVertexIndexIsReordered()
+        {
+            // Vertex 5 is new after the first triangle; the old code indexed the
+            // original positions array with the deduplicated vertex index (3),
+            // which was a decoy and made the second triangle look degenerate.
+            float[] positions =
+            {
+                0f, 0f, 0f,   // 0
+                1f, 0f, 0f,   // 1
+                0f, 1f, 0f,   // 2
+                2f, 0f, 0f,   // 3, decoy
+                0f, 0f, 0f,   // 4, duplicate of 0
+                0f, 0f, 1f    // 5
+            };
+            float[] normals = new float[positions.Length];
+            for (int i = 0; i < positions.Length; i += 3)
+            {
+                normals[i] = 0f;
+                normals[i + 1] = 0f;
+                normals[i + 2] = 1f;
+            }
+            uint[] indices = { 0, 1, 2, 5, 0, 1 };
+
+            var result = RoomMapExporter.Export(
+                new RoomMapGeometry(positions, normals, indices), "Reordered vertices", null, FixedTime);
+
+            Assert.Equal(2, result.TriangleCount);
+        }
+
+        [Fact]
         public void Export_DecimatesDenseVertices()
         {
             var geometry = CreateGrid(245, 245, 10f, 10f);

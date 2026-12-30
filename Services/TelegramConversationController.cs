@@ -506,6 +506,7 @@ namespace HololensHermes.Services
             _roomMapUpdating = true;
             _roomMapCancellation = new CancellationTokenSource();
             var roomMapToken = _roomMapCancellation.Token;
+            SetMode(Mode.Busy);
             show("Updating room map. Look around, then keep still. Escape cancels.");
             try
             {
@@ -524,12 +525,10 @@ namespace HololensHermes.Services
             catch (OperationCanceledException)
             {
                 show("Room map update canceled.");
-                ShowConversation();
             }
             catch (Exception ex)
             {
-                show("Room map failed: " + ex.Message);
-                ShowConversation();
+                ReportError("Room map failed", ex);
             }
             finally
             {
@@ -539,6 +538,7 @@ namespace HololensHermes.Services
                     _roomMapCancellation = null;
                 }
                 _roomMapUpdating = false;
+                if (!disposed) SetMode(Mode.Viewing);
             }
         }
 
