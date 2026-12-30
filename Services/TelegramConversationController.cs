@@ -94,6 +94,7 @@ namespace HololensHermes.Services
         private readonly Func<bool> isSpeechIdle;
         private readonly RoomMapCaptureService _roomMapCapture;
         private bool _roomMapUpdating;
+        private CancellationTokenSource _roomMapCancellation;
 
         public TelegramConversationController(Action<string> show,
             Action<string, string, IList<TelegramMessagePreview>> showConversation,
@@ -207,6 +208,7 @@ namespace HololensHermes.Services
                     return;
                 }
                 if (captureCancellation != null) captureCancellation.Cancel();
+                if (_roomMapCancellation != null) _roomMapCancellation.Cancel();
                 if (mode == Mode.Settings)
                     RestoreSettingsOrigin();
                 else if (mode == Mode.SettingsChangeConfirm)
@@ -496,12 +498,19 @@ namespace HololensHermes.Services
 
         private async Task UpdateRoomMapAsync()
         {
-            if (_roomMapUpdating) return;
+            if (_roomMapUpdating)
+            {
+                show("Room map is already updating.");
+                return;
+            }
             _roomMapUpdating = true;
-            show("Updating room map. Look around, then keep still.");
+            _roomMapCancellation = new CancellationTokenSource();
+            var roomMapToken = _roomMapCancellation.Token;
+            show("Updating room map. Look around, then keep still. Escape cancels.");
             try
             {
-                var result = await _roomMapCapture.CaptureAsync();
+                var result = await _roomMapCapture.CaptureAsync(roomMapToken);
+                roomMapToken.ThrowIfCancellationRequested();
                 var bounds = result.BoundsMeters;
                 show($"Room map ready: {result.TriangleCount} triangles, {bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}. Sending to Telegram...");
                 await SendRoomMapPackageAsync(result.PackageBytes, result.AssetId);
@@ -511,6 +520,11 @@ namespace HololensHermes.Services
                 show("Room map sent.");
                 ShowConversation();
             }
+            catch (OperationCanceledException)
+            {
+                show("Room map update canceled.");
+                ShowConversation();
+            }
             catch (Exception ex)
             {
                 show("Room map failed: " + ex.Message);
@@ -518,6 +532,11 @@ namespace HololensHermes.Services
             }
             finally
             {
+                if (_roomMapCancellation != null)
+                {
+                    _roomMapCancellation.Dispose();
+                    _roomMapCancellation = null;
+                }
                 _roomMapUpdating = false;
             }
         }

@@ -191,6 +191,8 @@ seconds of silence, or at 30 seconds if speech continues; a take with no speech
 is discarded and the app waits for the next reply. Continuous mode applies to
 the selected Telegram bot chat.
 
+### Room map
+
 **Room map.** Gaze/air-tap the footer **Update room map** while the selected Telegram chat is the bot chat. The app captures the current spatial mesh (20 m box, up to 256 surfaces), transforms it into a stationary frame, decimates it to the hologram-package limits, and sends a `manifest.json` + `model.glb` ZIP plus a text notice (asset ID, triangle count, real-world bounds, recommended scale) to the chat. The manifest marks the coordinate frame as stationary and the source as HoloLens spatial mapping; rooms larger than 10 m are exported with a recommended scale so the receiver can scale them without mistaking the model for a smaller room. Limits: 20 m capture box, 10 m package cap, 256 surfaces; a room outside those limits returns an explicit error or a partial map. The capture path is built and unit-tested on Linux, and the UWP Debug/Release builds pass in CI, but the end-to-end headset send is not verified here: deploy the latest build, sign in, select the bot chat, tap **Update room map**, look around, keep still, and confirm the ZIP and notice arrive in Telegram.
 
 **Native input fields.** The app now starts with `Application.Start` and a
