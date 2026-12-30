@@ -179,7 +179,7 @@ namespace HololensHermes.Content
             }
             else
             {
-                manipulator.BeginRotate(hit, head.Forward);
+                manipulator.BeginRotate(hit, headPose.Forward);
             }
         }
 
