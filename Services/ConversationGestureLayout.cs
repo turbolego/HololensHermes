@@ -33,7 +33,7 @@ namespace HololensHermes.Services
 #endif
         };
 #if TDLIB
-        internal static readonly string[] Labels = { "Photo", "Voice", "Chats", "Check", "Cancel", "Image", "Next", "Settings", "Stop", "Cont", "Update map" };
+        internal static readonly string[] Labels = { "Photo", "Voice", "Chats", "Check", "Cancel", "Image", "Next", "Settings", "Stop", "Cont", "Update\nroom map" };
 #else
         internal static readonly string[] Labels = { "Photo", "Voice", "Pair", "Check", "Cancel", "Image", "Next" };
 #endif

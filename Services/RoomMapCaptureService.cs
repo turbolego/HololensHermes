@@ -59,7 +59,8 @@ namespace HololensHermes.Services
                     var mesh = await pair.Value.TryComputeLatestMeshAsync(
                         2000.0,
                         new SpatialSurfaceMeshOptions { IncludeVertexNormals = true });
-                    if (mesh == null) continue;
+                    if (mesh == null || mesh.VertexPositions == null || mesh.TriangleIndices == null ||
+                        mesh.VertexNormals == null) continue;
 
                     Matrix4x4? transform = mesh.CoordinateSystem.TryGetTransformTo(coordinateSystem);
                     if (transform == null) continue;
@@ -71,7 +72,7 @@ namespace HololensHermes.Services
                     processed++;
                 }
                 catch (Exception ex) when (ex is InvalidOperationException || ex is NotSupportedException ||
-                                           ex is AggregateException)
+                                           ex is AggregateException || ex is ArgumentNullException)
                 {
                     // One bad surface should not discard the rest of the room.
                 }
