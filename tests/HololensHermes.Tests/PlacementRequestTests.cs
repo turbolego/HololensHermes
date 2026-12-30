@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using Newtonsoft.Json.Linq;
 using HololensHermes.Models;
@@ -18,6 +19,27 @@ namespace HololensHermes.Tests
             Assert.Equal("to my right", request.Direction);
             Assert.Equal(1.5f, request.DistanceMeters, 4);
             Assert.Equal(new Vector3(1, 2, 3), request.DimensionsMeters.Value);
+        }
+
+        [Fact]
+        public void Parse_DecimalDoesNotDependOnCurrentCulture()
+        {
+            var original = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+                var request = PlacementRequest.TryParse(JObject.Parse(
+                    "{\"placementRequest\":{\"direction\":\"right\",\"distanceMeters\":1.5," +
+                    "\"dimensionsMeters\":[0.5,1.25,2]}}"));
+
+                Assert.NotNull(request);
+                Assert.Equal(1.5f, request.DistanceMeters, 4);
+                Assert.Equal(new Vector3(0.5f, 1.25f, 2f), request.DimensionsMeters.Value);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = original;
+            }
         }
 
         [Fact]

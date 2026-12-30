@@ -42,11 +42,10 @@ namespace HololensHermes.Models
 
             float distance;
             if (obj["distanceMeters"] == null ||
-                (obj["distanceMeters"].Type != JTokenType.Float &&
-                 obj["distanceMeters"].Type != JTokenType.Integer) ||
-                !float.TryParse(obj["distanceMeters"].ToString(), System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out distance))
+                !TryReadNumber(obj["distanceMeters"], out var distanceValue) ||
+                !float.IsFinite((float)distanceValue))
                 return null;
+            distance = (float)distanceValue;
 
             Vector3? dimensions = null;
             var dimensionsToken = obj["dimensionsMeters"];
@@ -56,10 +55,12 @@ namespace HololensHermes.Models
                     dimensionsToken.Count() != 3) return null;
                 try
                 {
-                    dimensions = new Vector3(
-                        dimensionsToken[0].Value<float>(),
-                        dimensionsToken[1].Value<float>(),
-                        dimensionsToken[2].Value<float>());
+                    double x, y, z;
+                    if (!TryReadNumber(dimensionsToken[0], out x) ||
+                        !TryReadNumber(dimensionsToken[1], out y) ||
+                        !TryReadNumber(dimensionsToken[2], out z))
+                        return null;
+                    dimensions = new Vector3((float)x, (float)y, (float)z);
                 }
                 catch (Exception)
                 {
@@ -74,6 +75,23 @@ namespace HololensHermes.Models
                 DistanceMeters = distance,
                 DimensionsMeters = dimensions
             };
+        }
+
+        private static bool TryReadNumber(JToken token, out double value)
+        {
+            value = 0d;
+            if (token == null ||
+                (token.Type != JTokenType.Float && token.Type != JTokenType.Integer))
+                return false;
+            try
+            {
+                value = token.Value<double>();
+                return !double.IsNaN(value) && !double.IsInfinity(value);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
     }
 }

@@ -26,11 +26,20 @@ namespace HololensHermes.Services
                 throw new ArgumentException("A head pose is required.", nameof(head));
 
             var modelBounds = model.BoundsMeters * model.RecommendedScale;
+            var placementScale = Vector3.One;
             if (request != null && request.IsValid && request.DimensionsMeters.HasValue)
-                modelBounds = request.DimensionsMeters.Value;
+            {
+                var requested = request.DimensionsMeters.Value;
+                var rendered = model.BoundsMeters * model.RecommendedScale;
+                if (rendered.X > 0f && rendered.Y > 0f && rendered.Z > 0f)
+                    placementScale = new Vector3(
+                        requested.X / rendered.X,
+                        requested.Y / rendered.Y,
+                        requested.Z / rendered.Z);
+                modelBounds = requested;
+            }
             var modelHalf = modelBounds * 0.5f;
             var forward = Flatten(head.Forward);
-            var right = Vector3.Cross(Vector3.UnitY, forward);
 
             var defaultPosition = head.Position + forward * DefaultDistanceMeters -
                 Vector3.UnitY * Math.Min(0.7f, modelHalf.Y);
@@ -73,7 +82,7 @@ namespace HololensHermes.Services
                     PlacementMode.Default, "Not enough room space at the requested position; using default placement.");
 
             return new PlacementResult(specified, Quaternion.Identity,
-                PlacementMode.RoomMap, "Placed using the room map.");
+                PlacementMode.RoomMap, "Placed using the room map.", placementScale);
         }
 
         private static Vector3 Flatten(Vector3 forward)
@@ -85,7 +94,7 @@ namespace HololensHermes.Services
         private static bool TryGetDirection(string direction, Vector3 forward, out Vector3 result)
         {
             var value = (direction ?? string.Empty).Trim().ToLowerInvariant();
-            var right = Vector3.Cross(Vector3.UnitY, forward);
+            var right = Vector3.Cross(forward, Vector3.UnitY);
             if (right.LengthSquared() < 0.000001f) right = Vector3.UnitX;
             else right = Vector3.Normalize(right);
 
@@ -134,7 +143,10 @@ namespace HololensHermes.Services
 
         private static RoomBounds GetRoomBounds(HologramPackage roomMap)
         {
-            var bounds = roomMap.BoundsMeters * roomMap.RecommendedScale;
+            // BoundsMeters are the physical room dimensions; RecommendedScale is
+            // only a render-size hint for oversized captures and must not shrink
+            // the floor/placement bounds.
+            var bounds = roomMap.BoundsMeters;
             var center = roomMap.RoomMapCenter.Value;
             return new RoomBounds
             {

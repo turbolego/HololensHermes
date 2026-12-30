@@ -7,7 +7,6 @@ using HololensHermes.Services;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
-using Windows.UI.Input.Spatial;
 using Buffer = SharpDX.Direct3D11.Buffer;
 
 namespace HololensHermes.Content
@@ -108,7 +107,7 @@ namespace HololensHermes.Content
             }
         }
 
-        public bool AddModel(HologramPackage package, SpatialPointerPose headPose)
+        public bool AddModel(HologramPackage package, HeadPose headPose)
         {
             if (package == null) throw new ArgumentNullException(nameof(package));
             if (headPose == null) return false;
@@ -116,9 +115,8 @@ namespace HololensHermes.Content
                 throw new InvalidOperationException("The scene already contains the maximum number of holograms.");
 
             var roomMap = roomMapStore != null ? roomMapStore.Package : null;
-            var head = new HeadPose(headPose.Head.Position, headPose.Head.ForwardDirection);
-            var placement = PlacementResolver.Resolve(package, roomMap, head, package.PlacementRequest);
-            var instance = manipulator.Add(package, placement.Position, placement.Rotation);
+            var placement = PlacementResolver.Resolve(package, roomMap, headPose, package.PlacementRequest);
+            var instance = manipulator.Add(package, placement.Position, placement.Rotation, placement.Scale);
             var render = new RenderInstance { Model = instance };
             renderByModel[instance] = render;
             instances.Add(render);
@@ -136,8 +134,8 @@ namespace HololensHermes.Content
             }
         }
 
-        public void Update(StepTimer timer, SpatialPointerPose headPose,
-            SpatialPointerPose interactionPose, bool isHeld)
+        public void Update(StepTimer timer, HeadPose headPose,
+            HeadPose interactionPose, bool isHeld)
         {
             if (!loaded || headPose == null) return;
             if (!isHeld)
@@ -150,32 +148,30 @@ namespace HololensHermes.Content
             if (selected != null && (selected.Moving || selected.Rotating))
             {
                 if (selected.Moving && interactionPose != null)
-                    manipulator.UpdateMove(selected, ToWorldPosition(interactionPose));
+                    manipulator.UpdateMove(selected, interactionPose.Position);
                 if (selected.Rotating)
-                    manipulator.UpdateRotate(selected, headPose.Head.ForwardDirection);
+                    manipulator.UpdateRotate(selected, headPose.Forward);
                 return;
             }
 
             if (interactionPose == null)
             {
                 // Without a tracked hand, a press still allows gaze-based rotation.
-                var headOnly = ToHeadPose(headPose);
-                var rotated = manipulator.HitTest(headOnly.Position, headOnly.Forward, 10f);
+                var rotated = manipulator.HitTest(headPose.Position, headPose.Forward, 10f);
                 if (rotated != null)
                 {
                     manipulator.Select(rotated);
-                    manipulator.BeginRotate(rotated, headOnly.Forward);
+                    manipulator.BeginRotate(rotated, headPose.Forward);
                 }
                 return;
             }
 
-            var head = ToHeadPose(headPose);
             Models.ModelInstance hit;
             Vector3 point;
-            if (!manipulator.TryHitTest(head.Position, head.Forward, 10f, out hit, out point))
+            if (!manipulator.TryHitTest(headPose.Position, headPose.Forward, 10f, out hit, out point))
                 return;
 
-            var interactionPosition = ToWorldPosition(interactionPose);
+            var interactionPosition = interactionPose.Position;
             var grabDistance = Vector3.Distance(interactionPosition, hit.Position);
             if (grabDistance <= Math.Max(0.25f, hit.HalfExtents.Length() * 0.75f))
             {
@@ -198,12 +194,11 @@ namespace HololensHermes.Content
             var models = manipulator.Models;
             if (models.Count == 0) return false;
             var latest = models[models.Count - 1];
+            RenderInstance render;
+            if (!renderByModel.TryGetValue(latest, out render)) return false;
             manipulator.Remove(latest);
-            if (renderByModel.Remove(latest, out var render))
-            {
-                ReleaseModel(render);
-                instances.Remove(render);
-            }
+            ReleaseModel(render);
+            instances.Remove(render);
             return true;
         }
 
@@ -268,7 +263,7 @@ namespace HololensHermes.Content
                 if (!renderByModel.TryGetValue(model, out var instance) ||
                     instance.VertexBuffer == null || instance.IndexBuffer == null) continue;
 
-                var transform = Matrix4x4.CreateScale(model.Package.RecommendedScale) *
+                var transform = Matrix4x4.CreateScale(model.Scale * model.Package.RecommendedScale) *
                     Matrix4x4.CreateFromQuaternion(model.Rotation) *
                     Matrix4x4.CreateTranslation(model.Position);
                 var constants = new ModelConstantBuffer { model = Matrix4x4.Transpose(transform) };
@@ -279,12 +274,6 @@ namespace HololensHermes.Content
                 context.DrawIndexedInstanced(model.Package.Indices.Length, isStereo ? 2 : 1, 0, 0, 0);
             }
         }
-
-        private static Vector3 ToWorldPosition(SpatialPointerPose pose) =>
-            new Vector3(pose.Head.Position.X, pose.Head.Position.Y, pose.Head.Position.Z);
-
-        private static HeadPose ToHeadPose(SpatialPointerPose pose) =>
-            new HeadPose(pose.Head.Position, pose.Head.ForwardDirection);
 
         private void UploadCoverage()
         {

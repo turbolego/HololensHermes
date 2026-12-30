@@ -12,6 +12,7 @@ namespace HololensHermes.Common
         private SpatialInteractionManager interactionManager;
         private SpatialInteractionSourceState pressedState;
         private SpatialInteractionSourceState updatedState;
+        private SpatialInteractionSource activeSource;
         private bool released;
 
         public SpatialInputHandler()
@@ -43,19 +44,30 @@ namespace HololensHermes.Common
 
         private void OnSourcePressed(SpatialInteractionManager sender, SpatialInteractionSourceEventArgs args)
         {
+            activeSource = args.State.Source;
             pressedState = args.State;
             updatedState = args.State;
         }
 
         private void OnSourceUpdated(SpatialInteractionManager sender, SpatialInteractionSourceEventArgs args)
         {
+            if (activeSource == null || !ReferenceEquals(args.State.Source, activeSource) ||
+                !args.State.IsSelectPressed)
+            {
+                updatedState = null;
+                return;
+            }
             updatedState = args.State;
         }
 
         private void OnSourceReleased(SpatialInteractionManager sender, SpatialInteractionSourceEventArgs args)
         {
-            released = true;
+            if (activeSource == null || !ReferenceEquals(args.State.Source, activeSource))
+                return;
+            activeSource = null;
             updatedState = null;
+            pressedState = null;
+            released = true;
         }
     }
 }

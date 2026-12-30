@@ -1,7 +1,9 @@
+using System.IO;
+using System.IO.Compression;
 using System.Numerics;
+using HololensHermes.HologramPackageTool;
 using HololensHermes.Models;
 using HololensHermes.Services;
-using HololensHermes.HologramPackageTool;
 using Xunit;
 
 namespace HololensHermes.Tests
@@ -29,7 +31,7 @@ namespace HololensHermes.Tests
         public void Resolve_RightUsesRoomMapAndFloor()
         {
             var room = CreateRoom(8f, 3f, 6f, new Vector3(0f, 1.5f, 0f), true);
-            var head = new HeadPose(new Vector3(0f, 1.5f, 0f), Vector3.UnitZ);
+            var head = new HeadPose(new Vector3(0f, 1.5f, 0f), new Vector3(0f, 0f, -1f));
             var request = new PlacementRequest
             {
                 Direction = "right",
@@ -54,7 +56,7 @@ namespace HololensHermes.Tests
         {
             var center = new Vector3(5f, 1.5f, 2f);
             var room = CreateRoom(8f, 3f, 6f, center, true);
-            var head = new HeadPose(center, Vector3.UnitZ);
+            var head = new HeadPose(center, new Vector3(0f, 0f, -1f));
             var request = new PlacementRequest
             {
                 Direction = "right",
@@ -68,6 +70,48 @@ namespace HololensHermes.Tests
             Assert.Equal(6f, result.Position.X, 3);
             Assert.Equal(2f, result.Position.Z, 3);
             Assert.Equal(0.5f, result.Position.Y, 3); // room floor at center.Y - 1.5
+        }
+
+        [Fact]
+        public void Resolve_RequestDimensionsPropagateScaleToPlacement()
+        {
+            var model = CreateCubePackage(0.5f);
+            var room = CreateRoom(8f, 3f, 6f, new Vector3(0f, 1.5f, 0f), true);
+            var head = new HeadPose(new Vector3(0f, 1.5f, 0f), new Vector3(0f, 0f, -1f));
+            var request = new PlacementRequest
+            {
+                Direction = "right",
+                DistanceMeters = 1f,
+                DimensionsMeters = new Vector3(2f, 2f, 2f)
+            };
+
+            var result = PlacementResolver.Resolve(model, room, head, request);
+
+            Assert.True(result.Mode == PlacementMode.RoomMap, result.Reason);
+            Assert.Equal(new Vector3(4f, 4f, 4f), result.Scale);
+            Assert.Equal(1f, result.Position.X, 3);
+            Assert.Equal(1f, result.Position.Y, 3); // floor + half of requested 2 m height
+        }
+
+        [Fact]
+        public void Resolve_LargeRoomUsesUnscaledPhysicalBounds()
+        {
+            var room = CreateRoom(20f, 3f, 8f, new Vector3(0f, 1.5f, 0f), true);
+            Assert.Equal(20f, room.BoundsMeters.X, 3);
+            Assert.Equal(0.5f, room.RecommendedScale, 3);
+
+            var head = new HeadPose(new Vector3(0f, 1.5f, 0f), new Vector3(0f, 0f, -1f));
+            var request = new PlacementRequest
+            {
+                Direction = "right",
+                DistanceMeters = 9.2f,
+                DimensionsMeters = Vector3.One
+            };
+
+            var result = PlacementResolver.Resolve(Cube, room, head, request);
+
+            Assert.True(result.Mode == PlacementMode.RoomMap, result.Reason);
+            Assert.Equal(9.2f, result.Position.X, 3);
         }
 
         [Fact]
@@ -155,6 +199,38 @@ namespace HololensHermes.Tests
             geometry.SurfaceCount = 20;
             var result = RoomMapExporter.Export(geometry, "Room", null, null, complete);
             return HologramPackageReader.Read(result.PackageBytes);
+        }
+
+        private static HologramPackage CreateCubePackage(float recommendedScale)
+        {
+            var source = CubePackageGenerator.Create();
+            using (var input = new MemoryStream(source))
+            using (var archive = new ZipArchive(input, ZipArchiveMode.Read))
+            using (var output = new MemoryStream())
+            {
+                using (var copy = new ZipArchive(output, ZipArchiveMode.Create))
+                {
+                    foreach (var entry in archive.Entries)
+                    {
+                        using (var entryStream = entry.Open())
+                        using (var ms = new MemoryStream())
+                        {
+                            entryStream.CopyTo(ms);
+                            var bytes = ms.ToArray();
+                            if (entry.FullName == "manifest.json")
+                            {
+                                var text = System.Text.Encoding.UTF8.GetString(bytes);
+                                text = text.Replace("\"recommendedScale\":1",
+                                    $"\"recommendedScale\":{recommendedScale.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+                                bytes = System.Text.Encoding.UTF8.GetBytes(text);
+                            }
+                            var copyEntry = copy.CreateEntry(entry.FullName);
+                            using (var copyStream = copyEntry.Open()) copyStream.Write(bytes, 0, bytes.Length);
+                        }
+                    }
+                }
+                return HologramPackageReader.Read(output.ToArray());
+            }
         }
 
         private static RoomMapGeometry CreateBox(float width, float height, float depth)

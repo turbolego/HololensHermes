@@ -20,10 +20,31 @@ namespace HololensHermes.Services
         private static readonly TimeSpan ObservationTimeout = TimeSpan.FromSeconds(10);
 
         private readonly SpatialSurfaceObserver _observer = new SpatialSurfaceObserver();
+        private SpatialStationaryFrameOfReference stationaryFrame;
+        private string frameId;
+
+        /// <summary>
+        /// Frame used for captures. The app supplies its launch-time stationary
+        /// frame so stored room maps and rendered holograms share one origin.
+        /// </summary>
+        public SpatialStationaryFrameOfReference StationaryFrame
+        {
+            get => stationaryFrame;
+            set => stationaryFrame = value;
+        }
+
+        /// <summary>Identity of <see cref="StationaryFrame"/>, stored in the manifest.</summary>
+        public string FrameId
+        {
+            get => frameId;
+            set => frameId = value;
+        }
 
         public async Task<RoomMapExportResult> CaptureAsync(
             CancellationToken cancellationToken = default,
-            Action<RoomMapCoverage> progress = null)
+            Action<RoomMapCoverage> progress = null,
+            SpatialStationaryFrameOfReference stationaryFrame = null,
+            string frameId = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -34,8 +55,20 @@ namespace HololensHermes.Services
             if (access != SpatialPerceptionAccessStatus.Allowed)
                 throw new InvalidOperationException($"Spatial mapping access failed: {access}.");
 
-            var stationary = SpatialLocator.GetDefault().CreateStationaryFrameOfReferenceAtCurrentLocation();
-            var coordinateSystem = stationary.CoordinateSystem;
+            var frame = stationaryFrame ?? StationaryFrame;
+            var id = frameId ?? FrameId;
+            SpatialCoordinateSystem coordinateSystem;
+            if (frame != null)
+            {
+                coordinateSystem = frame.CoordinateSystem;
+            }
+            else
+            {
+                frame = SpatialLocator.GetDefault().CreateStationaryFrameOfReferenceAtCurrentLocation();
+                coordinateSystem = frame.CoordinateSystem;
+            }
+            if (string.IsNullOrWhiteSpace(id))
+                id = Guid.NewGuid().ToString("N");
             var box = new SpatialBoundingBox();
             box.Center = Vector3.Zero;
             box.Extents = BoundingBoxSize / 2f;
@@ -92,11 +125,13 @@ namespace HololensHermes.Services
 
             var geometry = accumulator.Build();
             var name = "Room map " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm");
-            var complete = processed >= 8 && accumulator.TriangleCount >= 200;
+            var truncated = processed >= MaxSurfaces;
+            var complete = !truncated && processed >= 8 && accumulator.TriangleCount >= 200;
 
             // Clustering, deduplication, ZIP compression, and strict package
             // validation are CPU-heavy; keep them off the rendering/UI thread.
-            return await Task.Run(() => RoomMapExporter.Export(geometry, name, complete: complete));
+            return await Task.Run(() => RoomMapExporter.Export(
+                geometry, name, complete: complete, frameId: id));
         }
     }
 }

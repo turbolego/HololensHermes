@@ -38,6 +38,29 @@ namespace HololensHermes.Tests
                 new RoomMapGeometry(positions, normals, indices));
 
             Assert.True(coverage.Percent < 100f);
+        }
+
+        [Fact]
+        public void Estimate_BcEdge_UsesBToCSegment()
+        {
+            float[] positions =
+            {
+                0f, 0f, 0f,
+                0.4f, 0f, 0f,
+                0f, 0.4f, 0f
+            };
+            float[] normals =
+            {
+                0f, 0f, 1f,
+                0f, 0f, 1f,
+                0f, 0f, 1f
+            };
+            uint[] indices = { 0, 1, 2 };
+
+            var coverage = RoomMapCoverage.Estimate(
+                new RoomMapGeometry(positions, normals, indices));
+
+            Assert.False(coverage.IsCovered(7));
             Assert.NotEqual(255, coverage.Mask);
         }
 
@@ -71,6 +94,26 @@ namespace HololensHermes.Tests
             Assert.Equal(8 * 24, overlay.Positions.Length);
             Assert.Equal(8 * 36, overlay.Indices.Length);
             Assert.Equal(8, overlay.SurfaceCount);
+        }
+
+        [Fact]
+        public void CoverageHologram_UsesUnscaledRoomBounds()
+        {
+            var result = RoomMapExporter.Export(CreateBox(20f, 3f, 8f), "Large room", null, null, true);
+            var overlay = RoomMapCoverageHologram.Create(HologramPackageReader.Read(result.PackageBytes));
+
+            Assert.NotNull(overlay);
+            var min = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+            var max = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+            foreach (var position in overlay.Positions)
+            {
+                min = Vector3.Min(min, position);
+                max = Vector3.Max(max, position);
+            }
+
+            Assert.InRange(max.X - min.X, 19f, 21f);
+            Assert.InRange(max.Y - min.Y, 2.9f, 4f);
+            Assert.InRange(max.Z - min.Z, 7.9f, 9f);
         }
 
         [Fact]

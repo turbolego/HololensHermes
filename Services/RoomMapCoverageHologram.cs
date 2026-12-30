@@ -21,8 +21,10 @@ namespace HololensHermes.Services
             if (roomMap == null || !roomMap.IsRoomMap || !roomMap.RoomMapCenter.HasValue)
                 return null;
 
-            float scale = roomMap.RecommendedScale;
-            var bounds = roomMap.BoundsMeters * scale;
+            // Coverage markers use the unscaled physical room bounds. The stored mesh
+            // is already in world units; RecommendedScale only describes a display
+            // simplification and must not shrink the gap markers.
+            var bounds = roomMap.BoundsMeters;
             var center = roomMap.RoomMapCenter.Value;
             var min = center - bounds * 0.5f;
             var max = center + bounds * 0.5f;

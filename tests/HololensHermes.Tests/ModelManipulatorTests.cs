@@ -22,7 +22,9 @@ namespace HololensHermes.Tests
             manipulator.BeginMove(hit, new Vector3(0.4f, 0f, 0f));
             manipulator.UpdateMove(hit, new Vector3(0.8f, 0f, 0f));
 
-            Assert.Equal(1.2f, hit.Position.X, 4);
+            Assert.Equal(0.4f, hit.Position.X, 4);
+            manipulator.UpdateMove(hit, new Vector3(0.4f, 0f, 0f));
+            Assert.Equal(0f, hit.Position.X, 4);
             Assert.Same(hit, manipulator.SelectedInstance);
         }
 

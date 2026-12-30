@@ -18,9 +18,13 @@ namespace HololensHermes.Services
         public ModelInstance SelectedInstance { get; private set; }
 
         public ModelInstance Add(HologramPackage package, Vector3 position, Quaternion rotation)
+            => Add(package, position, rotation, null);
+
+        public ModelInstance Add(HologramPackage package, Vector3 position, Quaternion rotation,
+            Vector3? scale)
         {
             if (package == null) throw new ArgumentNullException(nameof(package));
-            var instance = new ModelInstance(package, position, rotation);
+            var instance = new ModelInstance(package, position, rotation, scale);
             _models.Add(instance);
             return instance;
         }
@@ -109,7 +113,7 @@ namespace HololensHermes.Services
         public void UpdateMove(ModelInstance model, Vector3 pointerPosition)
         {
             if (model == null || !model.Moving) return;
-            model.Position = pointerPosition - model.MoveOffset;
+            model.Position = pointerPosition + model.MoveOffset;
         }
 
         public void UpdateRotate(ModelInstance model, Vector3 gazeDirection)

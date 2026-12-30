@@ -18,21 +18,20 @@ namespace HololensHermes.Services
         public bool HasPackage => _roomMap != null;
         public bool IsComplete => _roomMap != null && _roomMap.IsComplete;
 
-        public bool TrySetPackage(HologramPackage package)
+        public bool TrySetPackage(HologramPackage package, string expectedFrameId = null)
         {
             if (package == null || !package.IsRoomMap) return false;
+            if (expectedFrameId != null && package.FrameId != expectedFrameId) return false;
             _roomMap = package;
             return true;
         }
 
-        public bool TrySetPackage(byte[] packageBytes)
+        public bool TrySetPackage(byte[] packageBytes, string expectedFrameId = null)
         {
             try
             {
                 var package = HologramPackageReader.Read(packageBytes);
-                if (!package.IsRoomMap) return false;
-                _roomMap = package;
-                return true;
+                return TrySetPackage(package, expectedFrameId);
             }
             catch (Exception)
             {

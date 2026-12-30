@@ -9,7 +9,7 @@ namespace HololensHermes.Models
             ushort[] indices, Vector3 boundsMeters,
             Vector3? roomMapCenter = null, bool isRoomMap = false, bool isComplete = false,
             int surfaceCount = 0, int triangleCount = 0, PlacementRequest placementRequest = null,
-            int coverageMask = 0)
+            int coverageMask = 0, string frameId = null)
         {
             AssetId = assetId;
             Name = name;
@@ -27,6 +27,7 @@ namespace HololensHermes.Models
             TriangleCount = triangleCount;
             PlacementRequest = placementRequest;
             CoverageMask = coverageMask & 0xFF;
+            FrameId = frameId;
         }
 
         /// <summary>
@@ -81,6 +82,7 @@ namespace HololensHermes.Models
         public int SurfaceCount { get; private set; }
         public int TriangleCount { get; private set; }
         public int CoverageMask { get; private set; }
+        public string FrameId { get; private set; }
         public int CoveredCorners
         {
             get

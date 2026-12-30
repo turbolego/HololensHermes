@@ -46,6 +46,7 @@ namespace HololensHermes.Services
             public int SurfaceCount;
             public int TriangleCount;
             public int CoverageMask;
+            public string FrameId;
             public PlacementRequest PlacementRequest;
         }
 
@@ -114,7 +115,7 @@ namespace HololensHermes.Services
                 manifest.Placement, mesh.Positions, mesh.Normals, mesh.Colors, mesh.Indices, mesh.BoundsMeters,
                 manifest.RoomMapCenter, manifest.IsRoomMap, manifest.IsComplete,
                 manifest.SurfaceCount, manifest.TriangleCount, manifest.PlacementRequest,
-                manifest.CoverageMask);
+                manifest.CoverageMask, manifest.FrameId);
         }
 
         private static byte[] ReadEntry(ZipArchiveEntry entry, int limit)
@@ -187,6 +188,10 @@ namespace HololensHermes.Services
                 ? roomMapToken["triangleCount"].Value<int>() : 0;
             var coverageMask = isRoomMap && roomMapToken?["coverageMask"] != null
                 ? roomMapToken["coverageMask"].Value<int>() : 0;
+            var frameId = isRoomMap && roomMapToken?["frameId"] is JToken frameToken &&
+                frameToken.Type == JTokenType.String
+                ? frameToken.Value<string>()
+                : null;
             var placementRequest = PlacementRequest.TryParse(root);
 
             if (!IsValidIdentifier(assetId) || name.Length > 120 || string.IsNullOrWhiteSpace(name))
@@ -224,6 +229,7 @@ namespace HololensHermes.Services
                 SurfaceCount = surfaceCount,
                 TriangleCount = triangleCount,
                 CoverageMask = Math.Max(0, Math.Min(255, coverageMask)),
+                FrameId = frameId,
                 PlacementRequest = placementRequest
             };
         }

@@ -93,7 +93,9 @@ namespace HololensHermes
         SpatialLocator spatialLocator;
 
         // A stationary reference frame based on spatialLocator.
-        SpatialStationaryFrameOfReference stationaryReferenceFrame;
+        private SpatialStationaryFrameOfReference stationaryReferenceFrame;
+        private string currentFrameId;
+        private RoomMapCaptureService roomMapCapture;
 
         // Keep track of gamepads.
         private class GamepadWithButtonState
@@ -172,7 +174,7 @@ namespace HololensHermes
                 package => pendingHologramPackages.Enqueue(package),
                 () => pendingHologramRemovals.Enqueue(true),
                 conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService(),
-                new RoomMapCaptureService(),
+                roomMapCapture = new RoomMapCaptureService(),
                 roomMapStore,
                 request =>
                 {
@@ -198,6 +200,8 @@ namespace HololensHermes
 
             guidanceFeedbackService = new GuidanceFeedbackService();
 #endif
+
+            ConfigureRoomMapCapture();
 
             if (canGetDefaultHolographicDisplay)
             {
@@ -329,7 +333,9 @@ namespace HololensHermes
                     // tracks the user as they move through the room.
                     SpatialPointerPose headPose = SpatialPointerPose.TryGetAtTimestamp(
                         stationaryReferenceFrame.CoordinateSystem, prediction.Timestamp);
-                    PlacePendingHolograms(headPose);
+                    if (headPose == null) continue;
+                    var head = new HeadPose(headPose.Head.Position, headPose.Head.ForwardDirection);
+                    PlacePendingHolograms(head);
                     conversationPanelRenderer.PlaceOnce(headPose);
                     conversationPanelRenderer.SetGestureActions(conversationController.AvailableGestureActions);
                     conversationPanelRenderer.ContinuousVoiceMode = conversationController.ContinuousVoiceMode;
@@ -340,12 +346,24 @@ namespace HololensHermes
                     if (released)
                         hologramModelRenderer?.EndInteraction();
 
-                    SpatialPointerPose interactionPose = null;
+                    HeadPose interactionPose = null;
                     bool isHeld = !released && (pointerState != null || pointerUpdate != null);
                     if (pointerState != null || pointerUpdate != null)
                     {
                         var source = pointerState ?? pointerUpdate;
-                        interactionPose = source.TryGetPointerPose(stationaryReferenceFrame.CoordinateSystem);
+                        // The grip pose is the tracked hand/controller position;
+                        // SpatialPointerPose.Head is the head, so use the source
+                        // location for dragging and its pointer pose for forward.
+                        var location = source.Properties?.TryGetLocation(
+                            stationaryReferenceFrame.CoordinateSystem);
+                        if (location != null && location.Position.HasValue)
+                        {
+                            var pointerPose = location.SourcePointerPose;
+                            var forward = pointerPose != null
+                                ? pointerPose.ForwardDirection
+                                : head.Forward;
+                            interactionPose = new HeadPose(location.Position.Value, forward);
+                        }
                     }
 
                     if (pointerState != null || pointerPressed)
@@ -369,7 +387,7 @@ namespace HololensHermes
                     // Drive model selection, hand move, and gaze rotation while a
                     // spatial source is held. The manipulator is pure C#; this call
                     // only supplies current poses and press state.
-                    hologramModelRenderer?.Update(timer, headPose, interactionPose, isHeld);
+                    hologramModelRenderer?.Update(timer, head, interactionPose, isHeld);
 
                     // Read the latest compass heading (updated on background thread by CompassService)
                     float compassHeading = compassService?.CurrentHeadingDegrees ?? 0f;
@@ -733,7 +751,14 @@ namespace HololensHermes
             }
         }
 
-        private void PlacePendingHolograms(SpatialPointerPose headPose)
+        private void ConfigureRoomMapCapture()
+        {
+            if (roomMapCapture == null) return;
+            roomMapCapture.StationaryFrame = stationaryReferenceFrame;
+            roomMapCapture.FrameId = currentFrameId;
+        }
+
+        private void PlacePendingHolograms(HeadPose headPose)
         {
             if (hologramModelRenderer == null) return;
             bool remove;
@@ -747,8 +772,11 @@ namespace HololensHermes
                 {
                     if (package.IsRoomMap)
                     {
-                        // A room-map file is placement geometry, not a visible model.
-                        roomMapStore.TrySetPackage(package);
+                        if (currentFrameId == null ||
+                            !roomMapStore.TrySetPackage(package, currentFrameId))
+                        {
+                            ShowConversationText("This room map was captured in a different session and was not activated.");
+                        }
                         continue;
                     }
                     if (!hologramModelRenderer.AddModel(package, headPose))
@@ -1017,6 +1045,8 @@ namespace HololensHermes
                 }
 
                 this.stationaryReferenceFrame = null;
+                currentFrameId = null;
+                ConfigureRoomMapCapture();
                 conversationPanelRenderer?.ResetPlacement();
 
                 if (spatialLocator != null)
@@ -1031,6 +1061,8 @@ namespace HololensHermes
                     // based on a SpatialLocator. This is roughly analogous to creating a "world" coordinate system
                     // with the origin placed at the device's position as the app is launched.
                     this.stationaryReferenceFrame = this.spatialLocator.CreateStationaryFrameOfReferenceAtCurrentLocation();
+                    currentFrameId = Guid.NewGuid().ToString("N");
+                    ConfigureRoomMapCapture();
                 }
             }
         }

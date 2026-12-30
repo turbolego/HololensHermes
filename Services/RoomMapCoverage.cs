@@ -152,7 +152,7 @@ namespace HololensHermes.Services
             if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f)
             {
                 float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-                return Vector3.Distance(p, b + ac * w);
+                return Vector3.Distance(p, b + ab * w);
             }
 
             float denominator = 1f / (va + vb + vc);

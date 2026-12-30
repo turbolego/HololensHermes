@@ -44,6 +44,7 @@ namespace HololensHermes.Services
         public int CoverageMask { get; set; }
         public float CoveragePercent { get; set; }
         public float Scale { get; set; }
+        public string FrameId { get; set; }
         public string Sha256 { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
     }
@@ -79,7 +80,8 @@ namespace HololensHermes.Services
             string name = null,
             string assetId = null,
             DateTimeOffset? createdAt = null,
-            bool? complete = null)
+            bool? complete = null,
+            string frameId = null)
         {
             if (geometry == null) throw new ArgumentNullException(nameof(geometry));
             if (geometry.Positions.Length == 0)
@@ -172,6 +174,7 @@ namespace HololensHermes.Services
                 CoverageMask = coverage.Mask,
                 CoveragePercent = coverage.Percent,
                 Scale = scale,
+                FrameId = frameId,
                 CreatedAt = createdAt.Value
             };
             result.AssetId = CreateAssetId(assetId, createdAt.Value);
@@ -522,6 +525,7 @@ namespace HololensHermes.Services
                     ["coveragePercent"] = result.CoveragePercent,
                     ["cornerCount"] = RoomMapCoverage.CornerCount,
                     ["recommendedScale"] = result.Scale,
+                    ["frameId"] = result.FrameId ?? string.Empty,
                     ["coordinateFrame"] = "stationary",
                     ["source"] = "hololens-spatial-mapping",
                     ["version"] = 1
