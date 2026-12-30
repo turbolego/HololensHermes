@@ -2,50 +2,60 @@ using Windows.UI.Input.Spatial;
 
 namespace HololensHermes.Common
 {
-    // Sample gesture handler.
-    // Hooks up events to recognize a tap gesture, and keeps track of input using a boolean value.
+    /// <summary>
+    /// Tracks spatial press, held-update, and release events so holograms can be
+    /// dragged with a hand/controller. Poll-style methods are safe to call from
+    /// the render loop.
+    /// </summary>
     public class SpatialInputHandler
     {
-        // API objects used to process gesture input, and generate gesture events.
         private SpatialInteractionManager interactionManager;
+        private SpatialInteractionSourceState pressedState;
+        private SpatialInteractionSourceState updatedState;
+        private bool released;
 
-        // Used to indicate that a Pressed input event was received this frame.
-        private SpatialInteractionSourceState sourceState;
-
-        // Creates and initializes a GestureRecognizer that listens to a Person.
         public SpatialInputHandler()
         {
-            // The interaction manager provides an event that informs the app when
-            // spatial interactions are detected.
             interactionManager = SpatialInteractionManager.GetForCurrentView();
-
-            // Bind a handler to the SourcePressed event.
-            interactionManager.SourcePressed += this.OnSourcePressed;
-
-            //
-            // TODO: Expand this class to use other gesture-based input events as applicable to
-            //       your app.
-            //
+            interactionManager.SourcePressed += OnSourcePressed;
+            interactionManager.SourceUpdated += OnSourceUpdated;
+            interactionManager.SourceReleased += OnSourceReleased;
         }
 
-        // Checks if the user performed an input gesture since the last call to this method.
-        // Allows the main update loop to check for asynchronous changes to the user
-        // input state.
+        /// <summary>Returns the press state and clears it (one-shot).</summary>
         public SpatialInteractionSourceState CheckForInput()
         {
-            SpatialInteractionSourceState sourceState = this.sourceState;
-            this.sourceState = null;
-            return sourceState;
+            var state = pressedState;
+            pressedState = null;
+            return state;
         }
 
-        public void OnSourcePressed(SpatialInteractionManager sender, SpatialInteractionSourceEventArgs args)
-        {
-            sourceState = args.State;
+        /// <summary>Latest held-input state; not consumed. Null when no interaction is active.</summary>
+        public SpatialInteractionSourceState CheckForUpdate() => updatedState;
 
-            //
-            // TODO: In your app or game engine, rewrite this method to queue
-            //       input events in your input class or event handler.
-            //
+        /// <summary>True once when SourceReleased fires, then false until the next release.</summary>
+        public bool CheckForRelease()
+        {
+            var result = released;
+            released = false;
+            return result;
+        }
+
+        private void OnSourcePressed(SpatialInteractionManager sender, SpatialInteractionSourceEventArgs args)
+        {
+            pressedState = args.State;
+            updatedState = args.State;
+        }
+
+        private void OnSourceUpdated(SpatialInteractionManager sender, SpatialInteractionSourceEventArgs args)
+        {
+            updatedState = args.State;
+        }
+
+        private void OnSourceReleased(SpatialInteractionManager sender, SpatialInteractionSourceEventArgs args)
+        {
+            released = true;
+            updatedState = null;
         }
     }
 }

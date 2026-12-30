@@ -85,10 +85,11 @@ namespace HololensHermes.Services
 
             var geometry = accumulator.Build();
             var name = "Room map " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm");
+            var complete = processed >= 8 && accumulator.TriangleCount >= 200;
 
             // Clustering, deduplication, ZIP compression, and strict package
             // validation are CPU-heavy; keep them off the rendering/UI thread.
-            return await Task.Run(() => RoomMapExporter.Export(geometry, name));
+            return await Task.Run(() => RoomMapExporter.Export(geometry, name, complete: complete));
         }
     }
 }

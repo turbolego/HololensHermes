@@ -49,6 +49,7 @@ namespace HololensHermes
         private SpatialMappingRenderer spatialMappingRenderer;
         private ConversationPanelRenderer conversationPanelRenderer;
         private HologramModelRenderer hologramModelRenderer;
+        private readonly RoomMapStore roomMapStore = new RoomMapStore();
         private readonly ConcurrentQueue<HologramPackage> pendingHologramPackages =
             new ConcurrentQueue<HologramPackage>();
         private readonly ConcurrentQueue<bool> pendingHologramRemovals = new ConcurrentQueue<bool>();
@@ -158,7 +159,7 @@ namespace HololensHermes
             anchorRenderer = new AnchorRenderer(deviceResources);
             spatialMappingRenderer = new SpatialMappingRenderer(deviceResources);
             conversationPanelRenderer = new ConversationPanelRenderer(deviceResources);
-            hologramModelRenderer = new HologramModelRenderer(deviceResources);
+            hologramModelRenderer = new HologramModelRenderer(deviceResources, roomMapStore);
             conversationSpeechService = new GuidanceFeedbackService();
 #if TDLIB
             textEntryPanel = new HoloTextEntryPanel();
@@ -172,6 +173,7 @@ namespace HololensHermes
                 () => pendingHologramRemovals.Enqueue(true),
                 conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService(),
                 new RoomMapCaptureService(),
+                roomMapStore,
                 request =>
                 {
                     AppLogger.Info("InputPanel", "Native form mode=" + (request == null ? "none" : request.Mode));
@@ -332,6 +334,19 @@ namespace HololensHermes
                     conversationPanelRenderer.ContinuousVoiceMode = conversationController.ContinuousVoiceMode;
                     conversationPanelRenderer.SetGaze(headPose);
                     SpatialInteractionSourceState pointerState = spatialInputHandler.CheckForInput();
+                    SpatialInteractionSourceState pointerUpdate = spatialInputHandler.CheckForUpdate();
+                    bool released = spatialInputHandler.CheckForRelease();
+                    if (released)
+                        hologramModelRenderer?.EndInteraction();
+
+                    SpatialPointerPose interactionPose = null;
+                    bool isHeld = !released && (pointerState != null || pointerUpdate != null);
+                    if (pointerState != null || pointerUpdate != null)
+                    {
+                        var source = pointerState ?? pointerUpdate;
+                        interactionPose = source.TryGetPointerPose(stationaryReferenceFrame.CoordinateSystem);
+                    }
+
                     if (pointerState != null || pointerPressed)
                     {
                         var inputPose = pointerState == null ? headPose :
@@ -349,6 +364,11 @@ namespace HololensHermes
                             conversationController.ActivateGesture(action);
                     }
                     pointerPressed = false;
+
+                    // Drive model selection, hand move, and gaze rotation while a
+                    // spatial source is held. The manipulator is pure C#; this call
+                    // only supplies current poses and press state.
+                    hologramModelRenderer?.Update(timer, headPose, interactionPose, isHeld);
 
                     // Read the latest compass heading (updated on background thread by CompassService)
                     float compassHeading = compassService?.CurrentHeadingDegrees ?? 0f;
@@ -723,6 +743,12 @@ namespace HololensHermes
             {
                 try
                 {
+                    if (package.IsRoomMap)
+                    {
+                        // A room-map file is placement geometry, not a visible model.
+                        roomMapStore.TrySetPackage(package);
+                        continue;
+                    }
                     if (!hologramModelRenderer.AddModel(package, headPose))
                         ShowConversationText("The hologram could not be placed from the current head pose.");
                 }

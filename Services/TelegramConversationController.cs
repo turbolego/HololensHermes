@@ -93,6 +93,7 @@ namespace HololensHermes.Services
         private readonly TextEntrySession textEntrySession = new TextEntrySession();
         private readonly Func<bool> isSpeechIdle;
         private readonly RoomMapCaptureService _roomMapCapture;
+        private readonly RoomMapStore _roomMapStore;
         private bool _roomMapUpdating;
         private CancellationTokenSource _roomMapCancellation;
 
@@ -102,6 +103,7 @@ namespace HololensHermes.Services
             Action removeLatestHologram, Func<string, Task> speak, Action stopSpeech,
             MediaCaptureService capture,
             RoomMapCaptureService roomMapCapture,
+            RoomMapStore roomMapStore,
             Action<TextEntryRequest> editingChanged = null,
             Func<bool> isSpeechIdle = null)
         {
@@ -114,6 +116,7 @@ namespace HololensHermes.Services
             this.stopSpeech = stopSpeech ?? throw new ArgumentNullException("stopSpeech");
             this.capture = capture ?? throw new ArgumentNullException(nameof(capture));
             this._roomMapCapture = roomMapCapture ?? throw new ArgumentNullException(nameof(roomMapCapture));
+            this._roomMapStore = roomMapStore ?? throw new ArgumentNullException(nameof(roomMapStore));
             this.isSpeechIdle = isSpeechIdle ?? (() => true);
             this.editingChanged = editingChanged;
             voicePlayer.MediaEnded += (s, e) => voicePlaybackActive = false;
@@ -512,19 +515,27 @@ namespace HololensHermes.Services
             {
                 var result = await _roomMapCapture.CaptureAsync(roomMapToken);
                 roomMapToken.ThrowIfCancellationRequested();
+                var roomMapPackage = HologramPackageReader.Read(result.PackageBytes);
+                _roomMapStore.TrySetPackage(roomMapPackage);
+                var completeness = roomMapPackage.IsComplete ? "complete" : "partial";
                 var bounds = result.BoundsMeters;
-                show($"Room map ready: {result.TriangleCount} triangles, {result.SurfaceCount} surfaces, {bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}. Sending to Telegram...");
-                await SendRoomMapPackageAsync(result.PackageBytes, result.AssetId);
+                show($"Room map ready ({completeness}): {result.TriangleCount} triangles, {result.SurfaceCount} surfaces, {bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}. Sending to Telegram...");
+                bool packageSent = false;
+                await SendRoomMapPackageAsync(result.PackageBytes, result.AssetId, roomMapToken);
+                packageSent = true;
                 await SendRoomMapNoticeAsync(
                     $"Room map sent: {result.AssetId} — {result.TriangleCount} triangles, " +
                     $"{result.SurfaceCount} surfaces, " +
-                    $"{bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}. ZIP is in this chat.");
+                    $"{bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}. ZIP is in this chat.",
+                    roomMapToken);
                 show("Room map sent.");
                 ShowConversation();
             }
             catch (OperationCanceledException)
             {
-                show("Room map update canceled.");
+                show(packageSent
+                    ? "Room map sent, but the confirmation notice was canceled."
+                    : "Room map update canceled.");
             }
             catch (Exception ex)
             {
@@ -542,7 +553,7 @@ namespace HololensHermes.Services
             }
         }
 
-        private async Task SendRoomMapPackageAsync(byte[] package, string assetId)
+        private async Task SendRoomMapPackageAsync(byte[] package, string assetId, CancellationToken token)
         {
             var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(
                 "roommap-" + assetId + ".zip",
@@ -550,7 +561,9 @@ namespace HololensHermes.Services
             bool requestStarted = false;
             try
             {
+                token.ThrowIfCancellationRequested();
                 await FileIO.WriteBytesAsync(file, package);
+                token.ThrowIfCancellationRequested();
                 if (disposed)
                 {
                     await file.DeleteAsync();
@@ -569,6 +582,7 @@ namespace HololensHermes.Services
 
                 show("Sending room map to Telegram...");
                 sendingMedia = true;
+                token.ThrowIfCancellationRequested();
                 requestStarted = true;
                 var message = (TdApi.Message)await client.SendAsync(new TdApi.SendMessage
                 {
@@ -580,6 +594,11 @@ namespace HololensHermes.Services
                 else uploads[Tuple.Create(message.ChatId, message.Id)] = file;
                 AddMessage(message, false);
                 ShowConversation();
+            }
+            catch (OperationCanceledException)
+            {
+                if (!requestStarted) await file.DeleteAsync();
+                throw;
             }
             catch (Exception ex)
             {
@@ -593,8 +612,9 @@ namespace HololensHermes.Services
             }
         }
 
-        private async Task SendRoomMapNoticeAsync(string text)
+        private async Task SendRoomMapNoticeAsync(string text, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             try
             {
                 var message = (TdApi.Message)await client.SendAsync(new TdApi.SendMessage
@@ -608,6 +628,10 @@ namespace HololensHermes.Services
                 if (disposed) return;
                 AddMessage(message, false);
                 ShowConversation();
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -722,7 +746,7 @@ namespace HololensHermes.Services
                 }
                 else if (IsVoiceRecording())
                     actions |= ConversationGestureAction.Stop | ConversationGestureAction.Cancel;
-                else if (captureCancellation != null)
+                else if (captureCancellation != null || _roomMapCancellation != null)
                     actions |= ConversationGestureAction.Cancel;
                 return actions;
             }
@@ -1878,6 +1902,7 @@ namespace HololensHermes.Services
         {
             stopSpeech();
             if (captureCancellation != null) captureCancellation.Cancel();
+            if (_roomMapCancellation != null) _roomMapCancellation.Cancel();
         }
 
         public void Dispose()

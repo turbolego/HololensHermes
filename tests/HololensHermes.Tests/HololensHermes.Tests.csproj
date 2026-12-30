@@ -40,12 +40,19 @@
     <Compile Include="../../Services/TextEntryDelta.cs" Link="Services/TextEntryDelta.cs" />
     <Compile Include="../../Services/TextEntryRequest.cs" Link="Services/TextEntryRequest.cs" />
     <Compile Include="../../Models/HologramPackage.cs" Link="Models/HologramPackage.cs" />
+    <Compile Include="../../Models/HeadPose.cs" Link="Models/HeadPose.cs" />
+    <Compile Include="../../Models/PlacementRequest.cs" Link="Models/PlacementRequest.cs" />
+    <Compile Include="../../Models/PlacementResult.cs" Link="Models/PlacementResult.cs" />
+    <Compile Include="../../Models/ModelInstance.cs" Link="Models/ModelInstance.cs" />
     <Compile Include="../../Services/HologramPackageReader.cs" Link="Services/HologramPackageReader.cs" />
     <Compile Include="../../Services/RoomMapExporter.cs" Link="Services/RoomMapExporter.cs" />
     <Compile Include="../../Services/RoomMeshAccumulator.cs" Link="Services/RoomMeshAccumulator.cs" />
     <Compile Include="../../Services/RoomMeshDecimator.cs" Link="Services/RoomMeshDecimator.cs" />
     <Compile Include="../../Services/SpatialMeshBufferDecoder.cs" Link="Services/SpatialMeshBufferDecoder.cs" />
     <Compile Include="../../Services/HologramSenderPolicy.cs" Link="Services/HologramSenderPolicy.cs" />
+    <Compile Include="../../Services/PlacementResolver.cs" Link="Services/PlacementResolver.cs" />
+    <Compile Include="../../Services/ModelManipulator.cs" Link="Services/ModelManipulator.cs" />
+    <Compile Include="../../Services/RoomMapStore.cs" Link="Services/RoomMapStore.cs" />
     <Compile Include="../../Services/LocalizationService.cs" Link="Services/LocalizationService.cs" />
     <Compile Include="../../Relay/TurnBridge.cs" Link="Relay/TurnBridge.cs" />
     <Compile Include="../../Tools/HologramPackageTool/CubePackageGenerator.cs" Link="Tools/CubePackageGenerator.cs" />

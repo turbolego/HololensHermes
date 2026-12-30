@@ -36,6 +36,8 @@ namespace HololensHermes.Services
         public string AssetId { get; set; }
         public string Name { get; set; }
         public Vector3 BoundsMeters { get; set; }
+        public Vector3 Center { get; set; }
+        public bool IsComplete { get; set; }
         public int VertexCount { get; set; }
         public int TriangleCount { get; set; }
         public int SurfaceCount { get; set; }
@@ -61,17 +63,21 @@ namespace HololensHermes.Services
         private const int MaxVertices = 60000;
         private const int MaxIndices = 180000;
         private const float MaxDimensionMeters = 10f;
+        private const float DimensionSlack = 0.000001f;
         private const float MaxCoordinateMeters = 100f;
         private const float MinScale = 0.05f;
         private const float PositionQuantization = 0.0001f;
         private const float NormalQuantization = 0.001f;
         private const float DegenerateCrossSquared = 1e-14f;
+        private const int MinCompleteSurfaces = 8;
+        private const int MinCompleteTriangles = 200;
 
         public static RoomMapExportResult Export(
             RoomMapGeometry geometry,
             string name = null,
             string assetId = null,
-            DateTimeOffset? createdAt = null)
+            DateTimeOffset? createdAt = null,
+            bool? complete = null)
         {
             if (geometry == null) throw new ArgumentNullException(nameof(geometry));
             if (geometry.Positions.Length == 0)
@@ -97,7 +103,18 @@ namespace HololensHermes.Services
                     throw new RoomMapExportException("The room map contains an index outside the vertex list.");
             }
 
-            var bounds = ComputeBounds(geometry.Positions);
+            var boundsMin = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+            var boundsMax = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+            for (int i = 0; i < geometry.Positions.Length; i += 3)
+            {
+                boundsMin.X = Math.Min(boundsMin.X, geometry.Positions[i]);
+                boundsMin.Y = Math.Min(boundsMin.Y, geometry.Positions[i + 1]);
+                boundsMin.Z = Math.Min(boundsMin.Z, geometry.Positions[i + 2]);
+                boundsMax.X = Math.Max(boundsMax.X, geometry.Positions[i]);
+                boundsMax.Y = Math.Max(boundsMax.Y, geometry.Positions[i + 1]);
+                boundsMax.Z = Math.Max(boundsMax.Z, geometry.Positions[i + 2]);
+            }
+            var bounds = boundsMax - boundsMin;
             if (bounds.X == 0f && bounds.Y == 0f && bounds.Z == 0f)
                 throw new RoomMapExportException("The room map has no extent.");
 
@@ -110,7 +127,20 @@ namespace HololensHermes.Services
             }
 
             float maxDimension = Math.Max(bounds.X, Math.Max(bounds.Y, bounds.Z));
-            float scale = maxDimension <= MaxDimensionMeters ? 1f : MaxDimensionMeters / maxDimension;
+            float scale;
+            if (maxDimension <= MaxDimensionMeters)
+            {
+                scale = 1f;
+            }
+            else
+            {
+                scale = MaxDimensionMeters / maxDimension;
+                // Float32 division and multiplication can round to slightly above
+                // 10 m. HologramPackageReader rejects scaled bounds above 10 m,
+                // so leave a tiny amount of headroom when that rounding occurs.
+                if (maxDimension * scale > MaxDimensionMeters)
+                    scale = MaxDimensionMeters * (1f - DimensionSlack) / maxDimension;
+            }
             if (scale < MinScale)
                 throw new RoomMapExportException("The room is too large for one package; split it or send a simplified map.");
 
@@ -125,10 +155,14 @@ namespace HololensHermes.Services
             if (outputIndexCount > MaxIndices)
                 throw new RoomMapExportException($"The room map has {outputIndexCount} indices; the limit is {MaxIndices}.");
 
+            var isComplete = complete ?? (geometry.SurfaceCount >= MinCompleteSurfaces &&
+                geometry.Indices.Length / 3 >= MinCompleteTriangles);
             createdAt = createdAt ?? DateTimeOffset.UtcNow;
             var result = new RoomMapExportResult
             {
                 BoundsMeters = bounds,
+                Center = (boundsMin + boundsMax) * 0.5f,
+                IsComplete = isComplete,
                 VertexCount = outputVertexCount,
                 TriangleCount = outputIndexCount / 3,
                 SurfaceCount = geometry.SurfaceCount,
@@ -305,22 +339,6 @@ namespace HololensHermes.Services
             }
         }
 
-        private static Vector3 ComputeBounds(float[] positions)
-        {
-            var min = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
-            var max = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
-            for (int i = 0; i < positions.Length; i += 3)
-            {
-                min.X = Math.Min(min.X, positions[i]);
-                min.Y = Math.Min(min.Y, positions[i + 1]);
-                min.Z = Math.Min(min.Z, positions[i + 2]);
-                max.X = Math.Max(max.X, positions[i]);
-                max.Y = Math.Max(max.Y, positions[i + 1]);
-                max.Z = Math.Max(max.Z, positions[i + 2]);
-            }
-            return max - min;
-        }
-
         private static byte[] CreateGlb(float[] positions, float[] normals, ushort[] indices)
         {
             int vertexCount = positions.Length / 3;
@@ -490,6 +508,8 @@ namespace HololensHermes.Services
                         result.BoundsMeters.Y,
                         result.BoundsMeters.Z
                     },
+                    ["center"] = new JArray { result.Center.X, result.Center.Y, result.Center.Z },
+                    ["complete"] = result.IsComplete,
                     ["vertexCount"] = result.VertexCount,
                     ["triangleCount"] = result.TriangleCount,
                     ["surfaceCount"] = result.SurfaceCount,

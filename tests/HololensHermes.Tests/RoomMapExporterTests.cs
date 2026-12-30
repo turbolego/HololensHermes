@@ -64,6 +64,19 @@ namespace HololensHermes.Tests
         }
 
         [Fact]
+        public void Export_RoomJustOverTenMeters_KeepsWithinReaderLimit()
+        {
+            var result = RoomMapExporter.Export(
+                CreateBox(16.61f, 2f, 2f), "Just over limit", null, FixedTime, true);
+
+            Assert.True(result.BoundsMeters.X > 10f);
+            var package = HologramPackageReader.Read(result.PackageBytes);
+            var scaled = package.BoundsMeters * package.RecommendedScale;
+            Assert.True(scaled.X <= 10f, $"scaled width was {scaled.X}");
+            Assert.True(scaled.X > 9.99f, $"scaled width was {scaled.X}");
+        }
+
+        [Fact]
         public void Export_DedupesSharedPositionsAndNormals()
         {
             float[] positions =
@@ -87,6 +100,41 @@ namespace HololensHermes.Tests
             var package = HologramPackageReader.Read(result.PackageBytes);
             Assert.Equal(3, package.Positions.Length);
             Assert.Equal(6, package.Indices.Length);
+        }
+
+        [Fact]
+        public void Export_RecordsRoomCenterAndCompleteness()
+        {
+            var geometry = CreateBox(4f, 2.5f, 3f);
+            Offset(geometry, new Vector3(5f, 1.5f, 2f));
+            geometry.SurfaceCount = 20;
+
+            var result = RoomMapExporter.Export(geometry, "Room", null, FixedTime, true);
+
+            Assert.True(Vector3.Distance(result.Center, new Vector3(5f, 1.5f, 2f)) < 1e-5f);
+            Assert.True(result.IsComplete);
+
+            var package = HologramPackageReader.Read(result.PackageBytes);
+            Assert.True(package.IsRoomMap);
+            Assert.True(package.IsComplete);
+            Assert.True(Vector3.Distance(package.RoomMapCenter.Value, new Vector3(5f, 1.5f, 2f)) < 1e-5f);
+
+            var manifest = ReadManifest(result.PackageBytes);
+            Assert.True((bool)manifest["roomMap"]?["complete"]);
+        }
+
+        [Fact]
+        public void Export_IncompleteRoomMap_IsMarkedIncomplete()
+        {
+            var geometry = CreateBox(4f, 2.5f, 3f);
+            Offset(geometry, new Vector3(5f, 1.5f, 2f));
+            geometry.SurfaceCount = 6;
+
+            var result = RoomMapExporter.Export(geometry, "Partial room", null, FixedTime, false);
+
+            Assert.False(result.IsComplete);
+            var package = HologramPackageReader.Read(result.PackageBytes);
+            Assert.False(package.IsComplete);
         }
 
         [Fact]
@@ -207,6 +255,16 @@ namespace HololensHermes.Tests
                 new Vector3(x1, y1, z0), new Vector3(x0, y1, z0));
 
             return new RoomMapGeometry(positions, normals, indices);
+        }
+
+        private static void Offset(RoomMapGeometry geometry, Vector3 offset)
+        {
+            for (int i = 0; i < geometry.Positions.Length; i += 3)
+            {
+                geometry.Positions[i] += offset.X;
+                geometry.Positions[i + 1] += offset.Y;
+                geometry.Positions[i + 2] += offset.Z;
+            }
         }
 
         private static void AddFace(
