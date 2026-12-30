@@ -511,6 +511,7 @@ namespace HololensHermes.Services
             var roomMapToken = _roomMapCancellation.Token;
             SetMode(Mode.Busy);
             show("Updating room map. Look around, then keep still. Escape cancels.");
+            bool packageSent = false;
             try
             {
                 var result = await _roomMapCapture.CaptureAsync(roomMapToken);
@@ -520,7 +521,6 @@ namespace HololensHermes.Services
                 var completeness = roomMapPackage.IsComplete ? "complete" : "partial";
                 var bounds = result.BoundsMeters;
                 show($"Room map ready ({completeness}): {result.TriangleCount} triangles, {result.SurfaceCount} surfaces, {bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}. Sending to Telegram...");
-                bool packageSent = false;
                 await SendRoomMapPackageAsync(result.PackageBytes, result.AssetId, roomMapToken);
                 packageSent = true;
                 await SendRoomMapNoticeAsync(
