@@ -333,7 +333,6 @@ namespace HololensHermes
                     // tracks the user as they move through the room.
                     SpatialPointerPose headPose = SpatialPointerPose.TryGetAtTimestamp(
                         stationaryReferenceFrame.CoordinateSystem, prediction.Timestamp);
-                    if (headPose == null) continue;
                     var head = new HeadPose(headPose.Head.Position, headPose.Head.ForwardDirection);
                     PlacePendingHolograms(head);
                     conversationPanelRenderer.PlaceOnce(headPose);
@@ -346,7 +345,7 @@ namespace HololensHermes
                     if (released)
                         hologramModelRenderer?.EndInteraction();
 
-                    HeadPose interactionPose = null;
+                    HeadPose? interactionPose = null;
                     bool isHeld = !released && (pointerState != null || pointerUpdate != null);
                     if (pointerState != null || pointerUpdate != null)
                     {
@@ -764,7 +763,6 @@ namespace HololensHermes
             bool remove;
             while (pendingHologramRemovals.TryDequeue(out remove))
                 hologramModelRenderer.RemoveLatest();
-            if (headPose == null) return;
             HologramPackage package;
             while (pendingHologramPackages.TryDequeue(out package))
             {

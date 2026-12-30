@@ -50,8 +50,7 @@ namespace HololensHermes.Tests
             Assert.Null(PlacementRequest.TryParse(JObject.Parse("{\"placementRequest\":{\"direction\":\"right\"}}")));
 
             var zeroDistance = PlacementRequest.TryParse(JObject.Parse("{\"placementRequest\":{\"direction\":\"right\",\"distanceMeters\":0}}"));
-            Assert.NotNull(zeroDistance);
-            Assert.False(zeroDistance.IsValid);
+            Assert.Null(zeroDistance);
 
             Assert.Null(PlacementRequest.TryParse(JObject.Parse("{\"placementRequest\":{\"direction\":\"right\",\"distanceMeters\":1,\"dimensionsMeters\":[1,2]}}")));
         }

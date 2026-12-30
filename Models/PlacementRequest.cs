@@ -40,10 +40,12 @@ namespace HololensHermes.Models
                 : null;
             if (string.IsNullOrWhiteSpace(direction)) return null;
 
+            double distanceValue;
             float distance;
             if (obj["distanceMeters"] == null ||
-                !TryReadNumber(obj["distanceMeters"], out var distanceValue) ||
-                !float.IsFinite((float)distanceValue))
+                !TryReadNumber(obj["distanceMeters"], out distanceValue) ||
+                float.IsNaN((float)distanceValue) || float.IsInfinity((float)distanceValue) ||
+                (float)distanceValue <= 0f)
                 return null;
             distance = (float)distanceValue;
 

@@ -110,7 +110,6 @@ namespace HololensHermes.Content
         public bool AddModel(HologramPackage package, HeadPose headPose)
         {
             if (package == null) throw new ArgumentNullException(nameof(package));
-            if (headPose == null) return false;
             if (manipulator.Models.Count >= MaximumModels)
                 throw new InvalidOperationException("The scene already contains the maximum number of holograms.");
 
@@ -135,9 +134,9 @@ namespace HololensHermes.Content
         }
 
         public void Update(StepTimer timer, HeadPose headPose,
-            HeadPose interactionPose, bool isHeld)
+            HeadPose? interactionPose, bool isHeld)
         {
-            if (!loaded || headPose == null) return;
+            if (!loaded) return;
             if (!isHeld)
             {
                 manipulator.EndAll();
@@ -147,8 +146,8 @@ namespace HololensHermes.Content
             var selected = manipulator.SelectedInstance;
             if (selected != null && (selected.Moving || selected.Rotating))
             {
-                if (selected.Moving && interactionPose != null)
-                    manipulator.UpdateMove(selected, interactionPose.Position);
+                if (selected.Moving && interactionPose.HasValue)
+                    manipulator.UpdateMove(selected, interactionPose.Value.Position);
                 if (selected.Rotating)
                     manipulator.UpdateRotate(selected, headPose.Forward);
                 return;
@@ -171,7 +170,7 @@ namespace HololensHermes.Content
             if (!manipulator.TryHitTest(headPose.Position, headPose.Forward, 10f, out hit, out point))
                 return;
 
-            var interactionPosition = interactionPose.Position;
+            var interactionPosition = interactionPose.Value.Position;
             var grabDistance = Vector3.Distance(interactionPosition, hit.Position);
             if (grabDistance <= Math.Max(0.25f, hit.HalfExtents.Length() * 0.75f))
             {
