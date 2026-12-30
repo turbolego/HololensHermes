@@ -17,8 +17,8 @@ namespace HololensHermes.Services
         {
             if (buffer == null) throw new ArgumentNullException(nameof(buffer));
             var data = ReadBuffer(buffer.Data);
-            int count = buffer.ElementCount;
-            int stride = buffer.Stride;
+            int count = (int)buffer.ElementCount;
+            int stride = (int)buffer.Stride;
             if (count <= 0) return new float[0];
             if (data.Length < stride * count)
                 throw new InvalidOperationException("The spatial position buffer is shorter than its stride and element count.");
@@ -62,8 +62,8 @@ namespace HololensHermes.Services
         {
             if (buffer == null) throw new ArgumentNullException(nameof(buffer));
             var data = ReadBuffer(buffer.Data);
-            int count = buffer.ElementCount;
-            int stride = buffer.Stride;
+            int count = (int)buffer.ElementCount;
+            int stride = (int)buffer.Stride;
             if (count <= 0) return new float[0];
             if (data.Length < stride * count)
                 throw new InvalidOperationException("The spatial normal buffer is shorter than its stride and element count.");
@@ -77,9 +77,9 @@ namespace HololensHermes.Services
                     int o = i * stride;
                     int r = i * 3;
                     var normal = new Vector3(
-                        BitConverter.ToSByte(data, o) / 128f,
-                        BitConverter.ToSByte(data, o + 1) / 128f,
-                        BitConverter.ToSByte(data, o + 2) / 128f);
+                        (sbyte)data[o] / 128f,
+                        (sbyte)data[o + 1] / 128f,
+                        (sbyte)data[o + 2] / 128f);
                     if (normal.LengthSquared() > 0f) normal = Vector3.Normalize(normal);
                     result[r] = normal.X;
                     result[r + 1] = normal.Y;
@@ -114,8 +114,8 @@ namespace HololensHermes.Services
         {
             if (buffer == null) throw new ArgumentNullException(nameof(buffer));
             var data = ReadBuffer(buffer.Data);
-            int count = buffer.ElementCount;
-            int stride = buffer.Stride;
+            int count = (int)buffer.ElementCount;
+            int stride = (int)buffer.Stride;
             if (count <= 0) return new uint[0];
             if (data.Length < stride * count)
                 throw new InvalidOperationException("The spatial index buffer is shorter than its stride and element count.");

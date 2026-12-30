@@ -17,7 +17,6 @@ namespace HololensHermes.Services
     {
         private const int MaxSurfaces = 256;
         private static readonly Vector3 BoundingBoxSize = new Vector3(20f, 20f, 20f);
-        private static readonly TimeSpan MeshTimeout = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan ObservationTimeout = TimeSpan.FromSeconds(10);
 
         private readonly SpatialSurfaceObserver _observer = new SpatialSurfaceObserver();
@@ -30,16 +29,15 @@ namespace HololensHermes.Services
                 throw new InvalidOperationException("Spatial mapping is not supported on this device.");
 
             var access = await SpatialSurfaceObserver.RequestAccessAsync();
-            if (access != SpatialPerceptionAccessStatus.Ok)
+            if (access != SpatialPerceptionAccessStatus.Allowed)
                 throw new InvalidOperationException($"Spatial mapping access failed: {access}.");
 
-            var stationary = await SpatialLocator.GetDefault().GetStationaryCoordinateSystemAsync();
+            var stationary = SpatialLocator.GetDefault().CreateStationaryFrameOfReferenceAtCurrentLocation();
             var coordinateSystem = stationary.CoordinateSystem;
-            _observer.SetBoundingVolume(SpatialBoundingVolume.FromBox(
-                coordinateSystem,
-                new SpatialBoundingBox(
-                    new Vector3(-BoundingBoxSize.X / 2f, -BoundingBoxSize.Y / 2f, -BoundingBoxSize.Z / 2f),
-                    new Vector3(BoundingBoxSize.X / 2f, BoundingBoxSize.Y / 2f, BoundingBoxSize.Z / 2f))));
+            var box = new SpatialBoundingBox();
+            box.Center = Vector3.Zero;
+            box.Extents = BoundingBoxSize / 2f;
+            _observer.SetBoundingVolume(SpatialBoundingVolume.FromBox(coordinateSystem, box));
 
             var deadline = DateTime.UtcNow + ObservationTimeout;
             while (_observer.GetObservedSurfaces().Count == 0 && DateTime.UtcNow < deadline)
@@ -58,7 +56,7 @@ namespace HololensHermes.Services
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    var mesh = await pair.Value.TryComputeLatestMeshAsync(MeshTimeout, SpatialSurfaceMeshOptions.None);
+                    var mesh = await pair.Value.TryComputeLatestMeshAsync(2000.0, new SpatialSurfaceMeshOptions());
                     if (mesh == null) continue;
 
                     Matrix4x4 transform;
