@@ -95,6 +95,9 @@ jobs:
           Export-PfxCertificate -Cert $cert `
             -FilePath "${{ github.workspace }}\HololensHermes_TemporaryKey.pfx" `
             -Password $pwd
+          Export-Certificate -Cert $cert `
+            -FilePath "${{ github.workspace }}\HololensHermes_TemporaryKey.cer" `
+            -Type CERT
 
       - name: Build and package Release x86
         run: >
@@ -110,10 +113,31 @@ jobs:
           /p:PackageCertificatePassword=ci
           /p:PackageCertificateThumbprint=""
 
-      # Remove the cert from the workspace before the artifact is captured
+      # Put the public signing certificate next to the package so the
+      # artifact is sideload-ready: Add-AppDevPackage.ps1 finds it in the
+      # package folder. The private key .pfx is removed after the build.
+      - name: Prepare sideload package
+        shell: powershell
+        run: |
+          $cer = Get-ChildItem -Path "${{ github.workspace }}" -Filter "HololensHermes_TemporaryKey.cer" -File | Select-Object -First 1
+          if (-not $cer) { throw "Signing certificate .cer was not created." }
+          $packages = Get-ChildItem -Path "${{ github.workspace }}\AppPackages" -Recurse -File |
+            Where-Object { $_.Name -like "HololensHermes_*" -and ($_.Extension -in ".msix", ".appx", ".appxupload") }
+          if (-not $packages) { throw "No HololensHermes package found in AppPackages/." }
+          foreach ($pkg in $packages) {
+            Copy-Item -Path $cer.FullName -Destination $pkg.DirectoryName -Force
+            Write-Host "Added $($cer.Name) next to $($pkg.Name)"
+          }
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($cer.FullName)
+          Write-Host "Sideload certificate thumbprint: $($cert.Thumbprint)"
+          Write-Host "Sideload package count: $($packages.Count)"
+
+      # Remove the private key; keep the public .cer for sideloading.
       - name: Remove signing certificate
         if: always()
-        run: Remove-Item -Path "${{ github.workspace }}\HololensHermes_TemporaryKey.pfx" -ErrorAction SilentlyContinue
+        run: |
+          Remove-Item -Path "${{ github.workspace }}\HololensHermes_TemporaryKey.pfx" -ErrorAction SilentlyContinue
+          Write-Host "Kept HololensHermes_TemporaryKey.cer for sideloading."
 
       - name: Upload appx artifact
         if: always()
@@ -128,4 +152,6 @@ jobs:
             AppPackages/**/Dependencies/**
             AppPackages/**/Install.ps1
             AppPackages/**/Add-AppDevPackage.ps1
+            AppPackages/**/*.cer
+            HololensHermes_TemporaryKey.cer
           if-no-files-found: error
