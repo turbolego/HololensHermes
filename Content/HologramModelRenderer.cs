@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Numerics;
 using HololensHermes.Common;
 using HololensHermes.Models;
+using HololensHermes.Services;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
-using Windows.UI.Input.Spatial;
 using Buffer = SharpDX.Direct3D11.Buffer;
 
 namespace HololensHermes.Content
@@ -15,16 +15,29 @@ namespace HololensHermes.Content
     {
         private const int MaximumModels = 8;
 
-        private sealed class ModelInstance
+        private sealed class RenderInstance
         {
-            public HologramPackage Package;
-            public Vector3 Position;
+            public Models.ModelInstance Model;
             public Buffer VertexBuffer;
             public Buffer IndexBuffer;
         }
 
+        private sealed class CoverageInstance
+        {
+            public Buffer VertexBuffer;
+            public Buffer IndexBuffer;
+            public int IndexCount;
+        }
+
         private readonly DeviceResources deviceResources;
-        private readonly List<ModelInstance> models = new List<ModelInstance>();
+        private readonly RoomMapStore roomMapStore;
+        private readonly List<RenderInstance> instances = new List<RenderInstance>();
+        private readonly Dictionary<Models.ModelInstance, RenderInstance> renderByModel =
+            new Dictionary<Models.ModelInstance, RenderInstance>();
+        private HologramPackage coveragePackage;
+        private readonly List<CoverageInstance> coverageInstances = new List<CoverageInstance>();
+        private readonly ModelManipulator manipulator = new ModelManipulator();
+
         private VertexShader vertexShader;
         private GeometryShader geometryShader;
         private PixelShader pixelShader;
@@ -34,11 +47,17 @@ namespace HololensHermes.Content
         private bool loaded;
 
         public HologramModelRenderer(DeviceResources deviceResources)
+            : this(deviceResources, null)
         {
-            this.deviceResources = deviceResources ?? throw new ArgumentNullException("deviceResources");
         }
 
-        public int ModelCount { get { return models.Count; } }
+        public HologramModelRenderer(DeviceResources deviceResources, RoomMapStore roomMapStore)
+        {
+            this.deviceResources = deviceResources ?? throw new ArgumentNullException(nameof(deviceResources));
+            this.roomMapStore = roomMapStore;
+        }
+
+        public int ModelCount { get { return manipulator.Models.Count; } }
 
         public async System.Threading.Tasks.Task CreateDeviceDependentResourcesAsync()
         {
@@ -68,7 +87,18 @@ namespace HololensHermes.Content
                 modelConstantBuffer = new Buffer(device, 64, ResourceUsage.Default,
                     BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
                 loaded = true;
-                foreach (var model in models) UploadModel(model);
+                foreach (var model in manipulator.Models)
+                {
+                    RenderInstance instance;
+                    if (!renderByModel.TryGetValue(model, out instance))
+                    {
+                        instance = new RenderInstance { Model = model };
+                        renderByModel[model] = instance;
+                        instances.Add(instance);
+                    }
+                    UploadModel(instance);
+                }
+                UploadCoverage();
             }
             catch
             {
@@ -77,52 +107,132 @@ namespace HololensHermes.Content
             }
         }
 
-        public bool AddModel(HologramPackage package, SpatialPointerPose headPose)
+        public bool AddModel(HologramPackage package, HeadPose headPose)
         {
-            if (package == null) throw new ArgumentNullException("package");
-            if (headPose == null) return false;
-            if (models.Count >= MaximumModels)
+            if (package == null) throw new ArgumentNullException(nameof(package));
+            if (manipulator.Models.Count >= MaximumModels)
                 throw new InvalidOperationException("The scene already contains the maximum number of holograms.");
 
-            var forward = headPose.Head.ForwardDirection;
-            forward.Y = 0;
-            if (forward.LengthSquared() < 0.001f) return false;
-            forward = Vector3.Normalize(forward);
-            var position = headPose.Head.Position + forward * 1.35f -
-                Vector3.UnitY * Math.Min(0.7f, package.BoundsMeters.Y * 0.5f);
-            var instance = new ModelInstance { Package = package, Position = position };
-            models.Add(instance);
+            var roomMap = roomMapStore != null ? roomMapStore.Package : null;
+            var placement = PlacementResolver.Resolve(package, roomMap, headPose, package.PlacementRequest);
+            var instance = manipulator.Add(package, placement.Position, placement.Rotation, placement.Scale);
+            var render = new RenderInstance { Model = instance };
+            renderByModel[instance] = render;
+            instances.Add(render);
             try
             {
-                if (loaded) UploadModel(instance);
+                if (loaded) UploadModel(render);
                 return true;
             }
             catch
             {
-                ReleaseModel(instance);
-                models.Remove(instance);
+                manipulator.Remove(instance);
+                renderByModel.Remove(instance);
+                instances.Remove(render);
                 throw;
             }
         }
 
+        public void Update(StepTimer timer, HeadPose headPose,
+            HeadPose? interactionPose, bool isHeld)
+        {
+            if (!loaded) return;
+            if (!isHeld)
+            {
+                manipulator.EndAll();
+                return;
+            }
+
+            var selected = manipulator.SelectedInstance;
+            if (selected != null && (selected.Moving || selected.Rotating))
+            {
+                if (selected.Moving && interactionPose.HasValue)
+                    manipulator.UpdateMove(selected, interactionPose.Value.Position);
+                if (selected.Rotating)
+                    manipulator.UpdateRotate(selected, headPose.Forward);
+                return;
+            }
+
+            if (interactionPose == null)
+            {
+                // Without a tracked hand, a press still allows gaze-based rotation.
+                var rotated = manipulator.HitTest(headPose.Position, headPose.Forward, 10f);
+                if (rotated != null)
+                {
+                    manipulator.Select(rotated);
+                    manipulator.BeginRotate(rotated, headPose.Forward);
+                }
+                return;
+            }
+
+            Models.ModelInstance hit;
+            Vector3 point;
+            if (!manipulator.TryHitTest(headPose.Position, headPose.Forward, 10f, out hit, out point))
+                return;
+
+            var interactionPosition = interactionPose.Value.Position;
+            var grabDistance = Vector3.Distance(interactionPosition, hit.Position);
+            if (grabDistance <= Math.Max(0.25f, hit.HalfExtents.Length() * 0.75f))
+            {
+                manipulator.BeginMove(hit, interactionPosition);
+                manipulator.UpdateMove(hit, interactionPosition);
+            }
+            else
+            {
+                manipulator.BeginRotate(hit, headPose.Forward);
+            }
+        }
+
+        public void EndInteraction()
+        {
+            manipulator.EndAll();
+        }
+
         public bool RemoveLatest()
         {
+            var models = manipulator.Models;
             if (models.Count == 0) return false;
             var latest = models[models.Count - 1];
-            ReleaseModel(latest);
-            models.RemoveAt(models.Count - 1);
+            RenderInstance render;
+            if (!renderByModel.TryGetValue(latest, out render)) return false;
+            manipulator.Remove(latest);
+            ReleaseModel(render);
+            renderByModel.Remove(latest);
+            instances.Remove(render);
             return true;
+        }
+
+        public bool ToggleCoverage()
+        {
+            var roomMap = roomMapStore != null ? roomMapStore.Package : null;
+            if (roomMap == null) return false;
+            if (coveragePackage != null)
+            {
+                ReleaseCoverage();
+                coveragePackage = null;
+                return true;
+            }
+
+            coveragePackage = RoomMapCoverageHologram.Create(roomMap);
+            if (coveragePackage == null) return false;
+            UploadCoverage();
+            return coveragePackage != null;
         }
 
         public void Clear()
         {
-            foreach (var model in models) ReleaseModel(model);
-            models.Clear();
+            manipulator.Clear();
+            ReleaseCoverage();
+            coveragePackage = null;
+            foreach (var instance in instances) ReleaseModel(instance);
+            instances.Clear();
+            renderByModel.Clear();
         }
 
         public void Render(bool isStereo)
         {
-            if (!loaded || models.Count == 0) return;
+            if (!loaded) return;
+            if (coveragePackage == null && manipulator.Models.Count == 0) return;
             var context = deviceResources.D3DDeviceContext;
             if (context == null) return;
 
@@ -134,28 +244,84 @@ namespace HololensHermes.Content
             else context.GeometryShader.Set((GeometryShader)null);
             context.PixelShader.Set(pixelShader);
 
-            foreach (var model in models)
+            if (coveragePackage != null)
             {
-                if (model.VertexBuffer == null || model.IndexBuffer == null) continue;
-                var transform = Matrix4x4.CreateScale(model.Package.RecommendedScale) *
+                foreach (var instance in coverageInstances)
+                {
+                    if (instance.VertexBuffer == null || instance.IndexBuffer == null) continue;
+                    var identity = new ModelConstantBuffer { model = Matrix4x4.Transpose(Matrix4x4.Identity) };
+                    context.UpdateSubresource(ref identity, modelConstantBuffer);
+                    context.InputAssembler.SetVertexBuffers(0,
+                        new VertexBufferBinding(instance.VertexBuffer, SharpDX.Utilities.SizeOf<VertexPositionColor>(), 0));
+                    context.InputAssembler.SetIndexBuffer(instance.IndexBuffer, Format.R16_UInt, 0);
+                    context.DrawIndexedInstanced(instance.IndexCount, isStereo ? 2 : 1, 0, 0, 0);
+                }
+            }
+
+            foreach (var model in manipulator.Models)
+            {
+                if (!renderByModel.TryGetValue(model, out var instance) ||
+                    instance.VertexBuffer == null || instance.IndexBuffer == null) continue;
+
+                var transform = Matrix4x4.CreateScale(model.Scale * model.Package.RecommendedScale) *
+                    Matrix4x4.CreateFromQuaternion(model.Rotation) *
                     Matrix4x4.CreateTranslation(model.Position);
                 var constants = new ModelConstantBuffer { model = Matrix4x4.Transpose(transform) };
                 context.UpdateSubresource(ref constants, modelConstantBuffer);
                 context.InputAssembler.SetVertexBuffers(0,
-                    new VertexBufferBinding(model.VertexBuffer, SharpDX.Utilities.SizeOf<VertexPositionColor>(), 0));
-                context.InputAssembler.SetIndexBuffer(model.IndexBuffer, Format.R16_UInt, 0);
+                    new VertexBufferBinding(instance.VertexBuffer, SharpDX.Utilities.SizeOf<VertexPositionColor>(), 0));
+                context.InputAssembler.SetIndexBuffer(instance.IndexBuffer, Format.R16_UInt, 0);
                 context.DrawIndexedInstanced(model.Package.Indices.Length, isStereo ? 2 : 1, 0, 0, 0);
             }
         }
 
-        private void UploadModel(ModelInstance model)
+        private void UploadCoverage()
+        {
+            if (!loaded || coveragePackage == null) return;
+            ReleaseCoverage();
+            var device = deviceResources.D3DDevice;
+            if (device == null) return;
+
+            var package = coveragePackage;
+            var vertices = new VertexPositionColor[package.Positions.Length];
+            var light = Vector3.Normalize(new Vector3(0.5f, 1f, 0.3f));
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                var materialColor = package.Colors[i];
+                var normal = package.Normals[i];
+                var brightness = 0.35f + 0.65f * Math.Max(0f, Vector3.Dot(normal, light));
+                var color = Vector3.Max(Vector3.Zero, Vector3.Min(Vector3.One, materialColor * brightness));
+                vertices[i] = new VertexPositionColor(package.Positions[i], color);
+            }
+
+            var instance = new CoverageInstance
+            {
+                VertexBuffer = Buffer.Create(device, BindFlags.VertexBuffer, vertices),
+                IndexBuffer = Buffer.Create(device, BindFlags.IndexBuffer, package.Indices),
+                IndexCount = package.Indices.Length
+            };
+            coverageInstances.Add(instance);
+        }
+
+        private void ReleaseCoverage()
+        {
+            foreach (var instance in coverageInstances)
+            {
+                if (instance.VertexBuffer != null) instance.VertexBuffer.Dispose();
+                if (instance.IndexBuffer != null) instance.IndexBuffer.Dispose();
+            }
+            coverageInstances.Clear();
+        }
+
+        private void UploadModel(RenderInstance instance)
         {
             var device = deviceResources.D3DDevice;
             if (!loaded || device == null) return;
 
-            var positions = model.Package.Positions;
-            var normals = model.Package.Normals;
-            var colors = model.Package.Colors;
+            var package = instance.Model.Package;
+            var positions = package.Positions;
+            var normals = package.Normals;
+            var colors = package.Colors;
             var vertices = new VertexPositionColor[positions.Length];
             var light = Vector3.Normalize(new Vector3(0.5f, 1f, 0.3f));
             for (int i = 0; i < vertices.Length; i++)
@@ -167,29 +333,30 @@ namespace HololensHermes.Content
                 vertices[i] = new VertexPositionColor(positions[i], color);
             }
 
-            model.VertexBuffer = Buffer.Create(device, BindFlags.VertexBuffer, vertices);
+            instance.VertexBuffer = Buffer.Create(device, BindFlags.VertexBuffer, vertices);
             try
             {
-                model.IndexBuffer = Buffer.Create(device, BindFlags.IndexBuffer, model.Package.Indices);
+                instance.IndexBuffer = Buffer.Create(device, BindFlags.IndexBuffer, package.Indices);
             }
             catch
             {
-                model.VertexBuffer.Dispose();
-                model.VertexBuffer = null;
+                instance.VertexBuffer.Dispose();
+                instance.VertexBuffer = null;
                 throw;
             }
         }
 
-        private static void ReleaseModel(ModelInstance model)
+        private static void ReleaseModel(RenderInstance instance)
         {
-            if (model.VertexBuffer != null) { model.VertexBuffer.Dispose(); model.VertexBuffer = null; }
-            if (model.IndexBuffer != null) { model.IndexBuffer.Dispose(); model.IndexBuffer = null; }
+            if (instance.VertexBuffer != null) { instance.VertexBuffer.Dispose(); instance.VertexBuffer = null; }
+            if (instance.IndexBuffer != null) { instance.IndexBuffer.Dispose(); instance.IndexBuffer = null; }
         }
 
         public void ReleaseDeviceDependentResources()
         {
             loaded = false;
-            foreach (var model in models) ReleaseModel(model);
+            ReleaseCoverage();
+            foreach (var instance in instances) ReleaseModel(instance);
             if (vertexShader != null) { vertexShader.Dispose(); vertexShader = null; }
             if (geometryShader != null) { geometryShader.Dispose(); geometryShader = null; }
             if (pixelShader != null) { pixelShader.Dispose(); pixelShader = null; }
@@ -200,7 +367,9 @@ namespace HololensHermes.Content
         public void Dispose()
         {
             ReleaseDeviceDependentResources();
-            models.Clear();
+            manipulator.Clear();
+            instances.Clear();
+            renderByModel.Clear();
         }
     }
 }

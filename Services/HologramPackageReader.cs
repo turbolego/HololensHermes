@@ -40,6 +40,14 @@ namespace HololensHermes.Services
             public string Sha256;
             public string Placement;
             public float RecommendedScale;
+            public Vector3? RoomMapCenter;
+            public bool IsRoomMap;
+            public bool IsComplete;
+            public int SurfaceCount;
+            public int TriangleCount;
+            public int CoverageMask;
+            public string FrameId;
+            public PlacementRequest PlacementRequest;
         }
 
         public static HologramPackage Read(byte[] archiveBytes)
@@ -104,7 +112,10 @@ namespace HololensHermes.Services
             if (Math.Max(scaledBounds.X, Math.Max(scaledBounds.Y, scaledBounds.Z)) > MaxRenderedDimensionMeters)
                 throw new InvalidDataException("The scaled GLB exceeds the maximum hologram dimensions.");
             return new HologramPackage(manifest.AssetId, manifest.Name, manifest.RecommendedScale,
-                manifest.Placement, mesh.Positions, mesh.Normals, mesh.Colors, mesh.Indices, mesh.BoundsMeters);
+                manifest.Placement, mesh.Positions, mesh.Normals, mesh.Colors, mesh.Indices, mesh.BoundsMeters,
+                manifest.RoomMapCenter, manifest.IsRoomMap, manifest.IsComplete,
+                manifest.SurfaceCount, manifest.TriangleCount, manifest.PlacementRequest,
+                manifest.CoverageMask, manifest.FrameId);
         }
 
         private static byte[] ReadEntry(ZipArchiveEntry entry, int limit)
@@ -150,6 +161,38 @@ namespace HololensHermes.Services
             var units = RequiredString(root, "units");
             var sha256 = RequiredString(root, "sha256");
             var placement = root["placement"] == null ? "front" : RequiredString(root, "placement");
+            var roomMapToken = root["roomMap"] as JObject;
+            var isRoomMap = roomMapToken != null &&
+                string.Equals(roomMapToken["type"]?.Value<string>(), "room-map",
+                    StringComparison.OrdinalIgnoreCase);
+            Vector3? roomMapCenter = null;
+            if (isRoomMap && roomMapToken?["center"] is JArray centerToken && centerToken.Count == 3)
+            {
+                try
+                {
+                    roomMapCenter = new Vector3(
+                        centerToken[0].Value<float>(),
+                        centerToken[1].Value<float>(),
+                        centerToken[2].Value<float>());
+                }
+                catch (Exception)
+                {
+                    throw new InvalidDataException("The room map center is invalid.");
+                }
+            }
+            var isComplete = isRoomMap && roomMapToken?["complete"] != null &&
+                roomMapToken["complete"].Value<bool>();
+            var surfaceCount = isRoomMap && roomMapToken?["surfaceCount"] != null
+                ? roomMapToken["surfaceCount"].Value<int>() : 0;
+            var triangleCount = isRoomMap && roomMapToken?["triangleCount"] != null
+                ? roomMapToken["triangleCount"].Value<int>() : 0;
+            var coverageMask = isRoomMap && roomMapToken?["coverageMask"] != null
+                ? roomMapToken["coverageMask"].Value<int>() : 0;
+            var frameId = isRoomMap && roomMapToken?["frameId"] is JToken frameToken &&
+                frameToken.Type == JTokenType.String
+                ? frameToken.Value<string>()
+                : null;
+            var placementRequest = PlacementRequest.TryParse(root);
 
             if (!IsValidIdentifier(assetId) || name.Length > 120 || string.IsNullOrWhiteSpace(name))
                 throw new InvalidDataException("The hologram manifest has an invalid asset ID or name.");
@@ -179,7 +222,15 @@ namespace HololensHermes.Services
                 Name = name,
                 Sha256 = sha256,
                 Placement = placement,
-                RecommendedScale = scale
+                RecommendedScale = scale,
+                RoomMapCenter = roomMapCenter,
+                IsRoomMap = isRoomMap,
+                IsComplete = isComplete,
+                SurfaceCount = surfaceCount,
+                TriangleCount = triangleCount,
+                CoverageMask = Math.Max(0, Math.Min(255, coverageMask)),
+                FrameId = frameId,
+                PlacementRequest = placementRequest
             };
         }
 

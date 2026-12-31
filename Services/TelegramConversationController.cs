@@ -92,14 +92,22 @@ namespace HololensHermes.Services
         private readonly Action<TextEntryRequest> editingChanged;
         private readonly TextEntrySession textEntrySession = new TextEntrySession();
         private readonly Func<bool> isSpeechIdle;
+        private readonly Func<bool> showCoverage;
+        private readonly RoomMapCaptureService _roomMapCapture;
+        private readonly RoomMapStore _roomMapStore;
+        private bool _roomMapUpdating;
+        private CancellationTokenSource _roomMapCancellation;
 
         public TelegramConversationController(Action<string> show,
             Action<string, string, IList<TelegramMessagePreview>> showConversation,
             Func<byte[], string, CancellationToken, Task> showImage, Action<HologramPackage> showHologram,
             Action removeLatestHologram, Func<string, Task> speak, Action stopSpeech,
             MediaCaptureService capture,
+            RoomMapCaptureService roomMapCapture,
+            RoomMapStore roomMapStore,
             Action<TextEntryRequest> editingChanged = null,
-            Func<bool> isSpeechIdle = null)
+            Func<bool> isSpeechIdle = null,
+            Func<bool> showCoverage = null)
         {
             this.show = show ?? throw new ArgumentNullException("show");
             this.showConversation = showConversation ?? throw new ArgumentNullException("showConversation");
@@ -108,8 +116,11 @@ namespace HololensHermes.Services
             this.removeLatestHologram = removeLatestHologram ?? throw new ArgumentNullException("removeLatestHologram");
             this.speak = speak ?? throw new ArgumentNullException("speak");
             this.stopSpeech = stopSpeech ?? throw new ArgumentNullException("stopSpeech");
-            this.capture = capture ?? throw new ArgumentNullException("capture");
+            this.capture = capture ?? throw new ArgumentNullException(nameof(capture));
+            this._roomMapCapture = roomMapCapture ?? throw new ArgumentNullException(nameof(roomMapCapture));
+            this._roomMapStore = roomMapStore ?? throw new ArgumentNullException(nameof(roomMapStore));
             this.isSpeechIdle = isSpeechIdle ?? (() => true);
+            this.showCoverage = showCoverage;
             this.editingChanged = editingChanged;
             voicePlayer.MediaEnded += (s, e) => voicePlaybackActive = false;
             voicePlayer.MediaFailed += (s, e) => voicePlaybackActive = false;
@@ -203,6 +214,7 @@ namespace HololensHermes.Services
                     return;
                 }
                 if (captureCancellation != null) captureCancellation.Cancel();
+                if (_roomMapCancellation != null) _roomMapCancellation.Cancel();
                 if (mode == Mode.Settings)
                     RestoreSettingsOrigin();
                 else if (mode == Mode.SettingsChangeConfirm)
@@ -241,6 +253,10 @@ namespace HololensHermes.Services
                 StopVoiceRecordingAsync(false);
             else if (key == ConversationKey.ContinuousVoice && mode == Mode.Viewing)
                 ToggleContinuousVoiceMode();
+            else if (key == ConversationKey.RoomMap && mode == Mode.Viewing)
+                _ = UpdateRoomMapAsync();
+            else if (key == ConversationKey.Coverage && mode == Mode.Viewing)
+                ShowCoverageHologram();
             else if (key == ConversationKey.Pair && mode == Mode.Viewing)
                 StartOperation(RefreshChatsAsync, Mode.Chats);
             else if (key == ConversationKey.RemoveHologram && mode == Mode.Viewing)
@@ -488,6 +504,166 @@ namespace HololensHermes.Services
             ShowConversation();
         }
 
+        private async Task UpdateRoomMapAsync()
+        {
+            if (_roomMapUpdating)
+            {
+                show("Room map is already updating.");
+                return;
+            }
+            _roomMapUpdating = true;
+            _roomMapCancellation = new CancellationTokenSource();
+            var roomMapToken = _roomMapCancellation.Token;
+            SetMode(Mode.Busy);
+            show("Updating room map. Look around, then keep still. Escape cancels.");
+            bool packageSent = false;
+            try
+            {
+                var result = await _roomMapCapture.CaptureAsync(roomMapToken, coverage =>
+                    show($"Room map: {coverage.Percent:0}% covered ({coverage.CoveredCorners}/8 corners) — keep still."));
+                roomMapToken.ThrowIfCancellationRequested();
+                var roomMapPackage = HologramPackageReader.Read(result.PackageBytes);
+                _roomMapStore.TrySetPackage(roomMapPackage);
+                var completeness = roomMapPackage.IsComplete ? "complete" : "partial";
+                var bounds = result.BoundsMeters;
+                show($"Room map ready ({completeness}, {roomMapPackage.CoveragePercent:0}% covered): {result.TriangleCount} triangles, " +
+                    $"{result.SurfaceCount} surfaces, {bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, " +
+                    $"scale {result.Scale:0.00}. Sending to Telegram...");
+                await SendRoomMapPackageAsync(result.PackageBytes, result.AssetId, roomMapToken);
+                packageSent = true;
+                await SendRoomMapNoticeAsync(
+                    $"Room map sent: {result.AssetId} — {result.TriangleCount} triangles, " +
+                    $"{result.SurfaceCount} surfaces, " +
+                    $"{bounds.X:0.#}x{bounds.Y:0.#}x{bounds.Z:0.#} m, scale {result.Scale:0.00}, " +
+                    $"{roomMapPackage.CoveragePercent:0}% covered. ZIP is in this chat.",
+                    roomMapToken);
+                show("Room map sent.");
+                ShowConversation();
+            }
+            catch (OperationCanceledException)
+            {
+                show(packageSent
+                    ? "Room map sent, but the confirmation notice was canceled."
+                    : "Room map update canceled.");
+            }
+            catch (Exception ex)
+            {
+                ReportError("Room map failed", ex);
+            }
+            finally
+            {
+                if (_roomMapCancellation != null)
+                {
+                    _roomMapCancellation.Dispose();
+                    _roomMapCancellation = null;
+                }
+                _roomMapUpdating = false;
+                if (!disposed) SetMode(Mode.Viewing);
+            }
+        }
+
+        private void ShowCoverageHologram()
+        {
+            var roomMap = _roomMapStore?.Package;
+            if (roomMap == null)
+            {
+                show("No room map yet. Capture one first, then show coverage.");
+                return;
+            }
+            if (showCoverage == null || !showCoverage())
+            {
+                show("The coverage hologram is unavailable.");
+                return;
+            }
+            show($"Coverage hologram: {roomMap.CoveragePercent:0}% covered ({roomMap.CoveredCorners}/8 corners).");
+        }
+
+        private async Task SendRoomMapPackageAsync(byte[] package, string assetId, CancellationToken token)
+        {
+            var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(
+                "roommap-" + assetId + ".zip",
+                CreationCollisionOption.FailIfExists);
+            bool requestStarted = false;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                await FileIO.WriteBytesAsync(file, package);
+                token.ThrowIfCancellationRequested();
+                if (disposed)
+                {
+                    await file.DeleteAsync();
+                    return;
+                }
+
+                var local = new TdApi.InputFileLocal(file.Path);
+                var content = new TdApi.InputMessageDocument
+                {
+                    Document = new TdApi.InputDocument
+                    {
+                        Document = local,
+                        DisableContentTypeDetection = false
+                    }
+                };
+
+                show("Sending room map to Telegram...");
+                sendingMedia = true;
+                token.ThrowIfCancellationRequested();
+                requestStarted = true;
+                var message = (TdApi.Message)await client.SendAsync(new TdApi.SendMessage
+                {
+                    ChatId = chatId,
+                    InputMessageContent = content
+                });
+                if (disposed) return;
+                if (message.SendingState == null) await file.DeleteAsync();
+                else uploads[Tuple.Create(message.ChatId, message.Id)] = file;
+                AddMessage(message, false);
+                ShowConversation();
+            }
+            catch (OperationCanceledException)
+            {
+                if (!requestStarted) await file.DeleteAsync();
+                throw;
+            }
+            catch (Exception ex)
+            {
+                if (!requestStarted || ex is TdLibException)
+                    await file.DeleteAsync();
+                throw;
+            }
+            finally
+            {
+                sendingMedia = false;
+            }
+        }
+
+        private async Task SendRoomMapNoticeAsync(string text, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var message = (TdApi.Message)await client.SendAsync(new TdApi.SendMessage
+                {
+                    ChatId = chatId,
+                    InputMessageContent = new TdApi.InputMessageText
+                    {
+                        Text = new TdApi.FormattedText { Text = text, Entities = new TdApi.TextEntity[0] }
+                    }
+                });
+                if (disposed) return;
+                AddMessage(message, false);
+                ShowConversation();
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                show("Room map notice failed: " + ex.Message);
+            }
+        }
+
         private async Task SendVoiceNoteAsync(byte[] audio, int durationSeconds)
         {
             var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(
@@ -587,7 +763,7 @@ namespace HololensHermes.Services
                 if (mode == Mode.Viewing)
                 {
                     actions |= ConversationGestureAction.Pair | ConversationGestureAction.Photo |
-                        ConversationGestureAction.ContinuousVoice;
+                        ConversationGestureAction.ContinuousVoice | ConversationGestureAction.RoomMap;
                     actions |= IsVoiceRecording()
                         ? ConversationGestureAction.Stop
                         : ConversationGestureAction.Voice;
@@ -595,8 +771,10 @@ namespace HololensHermes.Services
                 }
                 else if (IsVoiceRecording())
                     actions |= ConversationGestureAction.Stop | ConversationGestureAction.Cancel;
-                else if (captureCancellation != null)
+                else if (captureCancellation != null || _roomMapCancellation != null)
                     actions |= ConversationGestureAction.Cancel;
+                if (_roomMapStore != null && _roomMapStore.HasPackage)
+                    actions |= ConversationGestureAction.Coverage;
                 return actions;
             }
         }
@@ -610,6 +788,8 @@ namespace HololensHermes.Services
             else if (action == ConversationGestureAction.Voice) KeyDown(ConversationKey.Voice);
             else if (action == ConversationGestureAction.Stop) KeyDown(ConversationKey.Stop);
             else if (action == ConversationGestureAction.ContinuousVoice) KeyDown(ConversationKey.ContinuousVoice);
+            else if (action == ConversationGestureAction.RoomMap) KeyDown(ConversationKey.RoomMap);
+            else if (action == ConversationGestureAction.Coverage) KeyDown(ConversationKey.Coverage);
             else if (action == ConversationGestureAction.Image) KeyDown(ConversationKey.ToggleImage);
             else if (action == ConversationGestureAction.Cancel) KeyDown(ConversationKey.Escape);
         }
@@ -1750,6 +1930,7 @@ namespace HololensHermes.Services
         {
             stopSpeech();
             if (captureCancellation != null) captureCancellation.Cancel();
+            if (_roomMapCancellation != null) _roomMapCancellation.Cancel();
         }
 
         public void Dispose()

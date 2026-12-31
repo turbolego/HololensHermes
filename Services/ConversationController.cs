@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace HololensHermes.Services
 {
-    internal enum ConversationKey { Escape, Configure, Backspace, Enter, Photo, Voice, Stop, ContinuousVoice, ToggleImage, Pair, CheckPairing, Settings, RemoveHologram }
+    internal enum ConversationKey { Escape, Configure, Backspace, Enter, Photo, Voice, Stop, ContinuousVoice, ToggleImage, Pair, CheckPairing, Settings, RemoveHologram, RoomMap, Coverage }
 
     /// <summary>Keyboard-driven interaction for a configured relay session.</summary>
     internal sealed class ConversationController : IDisposable

@@ -49,6 +49,7 @@ namespace HololensHermes
         private SpatialMappingRenderer spatialMappingRenderer;
         private ConversationPanelRenderer conversationPanelRenderer;
         private HologramModelRenderer hologramModelRenderer;
+        private readonly RoomMapStore roomMapStore = new RoomMapStore();
         private readonly ConcurrentQueue<HologramPackage> pendingHologramPackages =
             new ConcurrentQueue<HologramPackage>();
         private readonly ConcurrentQueue<bool> pendingHologramRemovals = new ConcurrentQueue<bool>();
@@ -92,7 +93,9 @@ namespace HololensHermes
         SpatialLocator spatialLocator;
 
         // A stationary reference frame based on spatialLocator.
-        SpatialStationaryFrameOfReference stationaryReferenceFrame;
+        private SpatialStationaryFrameOfReference stationaryReferenceFrame;
+        private string currentFrameId;
+        private RoomMapCaptureService roomMapCapture;
 
         // Keep track of gamepads.
         private class GamepadWithButtonState
@@ -158,7 +161,7 @@ namespace HololensHermes
             anchorRenderer = new AnchorRenderer(deviceResources);
             spatialMappingRenderer = new SpatialMappingRenderer(deviceResources);
             conversationPanelRenderer = new ConversationPanelRenderer(deviceResources);
-            hologramModelRenderer = new HologramModelRenderer(deviceResources);
+            hologramModelRenderer = new HologramModelRenderer(deviceResources, roomMapStore);
             conversationSpeechService = new GuidanceFeedbackService();
 #if TDLIB
             textEntryPanel = new HoloTextEntryPanel();
@@ -171,12 +174,15 @@ namespace HololensHermes
                 package => pendingHologramPackages.Enqueue(package),
                 () => pendingHologramRemovals.Enqueue(true),
                 conversationSpeechService.SpeakAsync, conversationSpeechService.StopSpeech, new MediaCaptureService(),
+                roomMapCapture = new RoomMapCaptureService(),
+                roomMapStore,
                 request =>
                 {
                     AppLogger.Info("InputPanel", "Native form mode=" + (request == null ? "none" : request.Mode));
                     pendingTextEntryPanelUpdates.Enqueue(() => textEntryPanel.Show(request));
                 },
-                () => !conversationSpeechService.IsSpeaking);
+                () => !conversationSpeechService.IsSpeaking,
+                () => hologramModelRenderer?.ToggleCoverage() == true);
 #else
             conversationController = new ConversationController(ShowConversationText, new MediaCaptureService(),
                 (address, token) => new TelegramService(address, token), conversationSpeechService.SpeakAsync,
@@ -194,6 +200,8 @@ namespace HololensHermes
 
             guidanceFeedbackService = new GuidanceFeedbackService();
 #endif
+
+            ConfigureRoomMapCapture();
 
             if (canGetDefaultHolographicDisplay)
             {
@@ -325,12 +333,46 @@ namespace HololensHermes
                     // tracks the user as they move through the room.
                     SpatialPointerPose headPose = SpatialPointerPose.TryGetAtTimestamp(
                         stationaryReferenceFrame.CoordinateSystem, prediction.Timestamp);
-                    PlacePendingHolograms(headPose);
+                    if (headPose == null)
+                    {
+                        // Tracking is unavailable for this frame: stop any drag/rotation
+                        // but keep queued holograms and the frame timer running.
+                        hologramModelRenderer?.EndInteraction();
+                    }
+                    if (headPose != null)
+                    {
+                    var head = new HeadPose(headPose.Head.Position, headPose.Head.ForwardDirection);
+                    PlacePendingHolograms(head);
                     conversationPanelRenderer.PlaceOnce(headPose);
                     conversationPanelRenderer.SetGestureActions(conversationController.AvailableGestureActions);
                     conversationPanelRenderer.ContinuousVoiceMode = conversationController.ContinuousVoiceMode;
                     conversationPanelRenderer.SetGaze(headPose);
                     SpatialInteractionSourceState pointerState = spatialInputHandler.CheckForInput();
+                    SpatialInteractionSourceState pointerUpdate = spatialInputHandler.CheckForUpdate();
+                    bool released = spatialInputHandler.CheckForRelease();
+                    if (released)
+                        hologramModelRenderer?.EndInteraction();
+
+                    HeadPose? interactionPose = null;
+                    bool isHeld = !released && (pointerState != null || pointerUpdate != null);
+                    if (pointerState != null || pointerUpdate != null)
+                    {
+                        var source = pointerState ?? pointerUpdate;
+                        // The grip pose is the tracked hand/controller position;
+                        // SpatialPointerPose.Head is the head, so use the source
+                        // location for dragging and its pointer pose for forward.
+                        var location = source.Properties?.TryGetLocation(
+                            stationaryReferenceFrame.CoordinateSystem);
+                        if (location != null && location.Position.HasValue)
+                        {
+                            var pointerPose = location.SourcePointerPose;
+                            var forward = pointerPose != null
+                                ? pointerPose.ForwardDirection
+                                : head.Forward;
+                            interactionPose = new HeadPose(location.Position.Value, forward);
+                        }
+                    }
+
                     if (pointerState != null || pointerPressed)
                     {
                         var inputPose = pointerState == null ? headPose :
@@ -349,6 +391,11 @@ namespace HololensHermes
                     }
                     pointerPressed = false;
 
+                    // Drive model selection, hand move, and gaze rotation while a
+                    // spatial source is held. The manipulator is pure C#; this call
+                    // only supplies current poses and press state.
+                    hologramModelRenderer?.Update(timer, head, interactionPose, isHeld);
+
                     // Read the latest compass heading (updated on background thread by CompassService)
                     float compassHeading = compassService?.CurrentHeadingDegrees ?? 0f;
 
@@ -358,6 +405,7 @@ namespace HololensHermes
                     floorPlanRenderer.UpdateWorldTransform(floorPlanWorldCenter, floorPlanTransform, compassHeading);
                     anchorRenderer.UpdateWorldTransform(floorPlanWorldCenter, floorPlanTransform, compassHeading);
                     spatialMappingRenderer.Update(headPose);
+                    }
                 }
 #endif
 
@@ -604,6 +652,7 @@ namespace HololensHermes
                 case Windows.System.VirtualKey.F7: conversationController?.KeyDown(ConversationKey.RemoveHologram); break;
                 case Windows.System.VirtualKey.F8: conversationController?.KeyDown(ConversationKey.ContinuousVoice); break;
                 case Windows.System.VirtualKey.F9: conversationController?.KeyDown(ConversationKey.Stop); break;
+                case Windows.System.VirtualKey.F10: conversationController?.KeyDown(ConversationKey.Coverage); break;
             }
         }
 
@@ -710,18 +759,33 @@ namespace HololensHermes
             }
         }
 
-        private void PlacePendingHolograms(SpatialPointerPose headPose)
+        private void ConfigureRoomMapCapture()
+        {
+            if (roomMapCapture == null) return;
+            roomMapCapture.StationaryFrame = stationaryReferenceFrame;
+            roomMapCapture.FrameId = currentFrameId;
+        }
+
+        private void PlacePendingHolograms(HeadPose headPose)
         {
             if (hologramModelRenderer == null) return;
             bool remove;
             while (pendingHologramRemovals.TryDequeue(out remove))
                 hologramModelRenderer.RemoveLatest();
-            if (headPose == null) return;
             HologramPackage package;
             while (pendingHologramPackages.TryDequeue(out package))
             {
                 try
                 {
+                    if (package.IsRoomMap)
+                    {
+                        if (currentFrameId == null ||
+                            !roomMapStore.TrySetPackage(package, currentFrameId))
+                        {
+                            ShowConversationText("This room map was captured in a different session and was not activated.");
+                        }
+                        continue;
+                    }
                     if (!hologramModelRenderer.AddModel(package, headPose))
                         ShowConversationText("The hologram could not be placed from the current head pose.");
                 }
@@ -988,6 +1052,8 @@ namespace HololensHermes
                 }
 
                 this.stationaryReferenceFrame = null;
+                currentFrameId = null;
+                ConfigureRoomMapCapture();
                 conversationPanelRenderer?.ResetPlacement();
 
                 if (spatialLocator != null)
@@ -1002,6 +1068,8 @@ namespace HololensHermes
                     // based on a SpatialLocator. This is roughly analogous to creating a "world" coordinate system
                     // with the origin placed at the device's position as the app is launched.
                     this.stationaryReferenceFrame = this.spatialLocator.CreateStationaryFrameOfReferenceAtCurrentLocation();
+                    currentFrameId = Guid.NewGuid().ToString("N");
+                    ConfigureRoomMapCapture();
                 }
             }
         }
