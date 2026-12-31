@@ -333,6 +333,14 @@ namespace HololensHermes
                     // tracks the user as they move through the room.
                     SpatialPointerPose headPose = SpatialPointerPose.TryGetAtTimestamp(
                         stationaryReferenceFrame.CoordinateSystem, prediction.Timestamp);
+                    if (headPose == null)
+                    {
+                        // Tracking is unavailable for this frame: stop any drag/rotation
+                        // but keep queued holograms and the frame timer running.
+                        hologramModelRenderer?.EndInteraction();
+                    }
+                    if (headPose != null)
+                    {
                     var head = new HeadPose(headPose.Head.Position, headPose.Head.ForwardDirection);
                     PlacePendingHolograms(head);
                     conversationPanelRenderer.PlaceOnce(headPose);
@@ -397,6 +405,7 @@ namespace HololensHermes
                     floorPlanRenderer.UpdateWorldTransform(floorPlanWorldCenter, floorPlanTransform, compassHeading);
                     anchorRenderer.UpdateWorldTransform(floorPlanWorldCenter, floorPlanTransform, compassHeading);
                     spatialMappingRenderer.Update(headPose);
+                    }
                 }
 #endif
 

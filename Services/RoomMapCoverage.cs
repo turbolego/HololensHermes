@@ -119,6 +119,7 @@ namespace HololensHermes.Services
         {
             var ab = b - a;
             var ac = c - a;
+            var bc = c - b;
             var ap = p - a;
             float d1 = Vector3.Dot(ab, ap);
             float d2 = Vector3.Dot(ac, ap);
@@ -152,7 +153,7 @@ namespace HololensHermes.Services
             if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f)
             {
                 float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-                return Vector3.Distance(p, b + ab * w);
+                return Vector3.Distance(p, b + bc * w);
             }
 
             float denominator = 1f / (va + vb + vc);

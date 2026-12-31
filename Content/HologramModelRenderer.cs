@@ -197,6 +197,7 @@ namespace HololensHermes.Content
             if (!renderByModel.TryGetValue(latest, out render)) return false;
             manipulator.Remove(latest);
             ReleaseModel(render);
+            renderByModel.Remove(latest);
             instances.Remove(render);
             return true;
         }

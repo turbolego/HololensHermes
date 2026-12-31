@@ -41,6 +41,30 @@ namespace HololensHermes.Tests
         }
 
         [Fact]
+        public void Estimate_BcEdge_CornerNearSegmentIsCovered()
+        {
+            float[] positions =
+            {
+                0f, 0f, 0f,
+                0.3f, 0f, 0f,
+                0f, 0.3f, 0f
+            };
+            float[] normals =
+            {
+                0f, 0f, 1f,
+                0f, 0f, 1f,
+                0f, 0f, 1f
+            };
+            uint[] indices = { 0, 1, 2 };
+
+            var coverage = RoomMapCoverage.Estimate(
+                new RoomMapGeometry(positions, normals, indices));
+
+            Assert.True(coverage.IsCovered(7));
+            Assert.Equal(255, coverage.Mask);
+        }
+
+        [Fact]
         public void Estimate_BcEdge_UsesBToCSegment()
         {
             float[] positions =
